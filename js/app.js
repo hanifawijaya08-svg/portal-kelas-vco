@@ -489,6 +489,17 @@ $('in-cari-global') && $('in-cari-global').addEventListener('input', _cariGlobal
 
 
 // ===== BLOK: AUTH & BOOT =====
+/** Tombol Chat CS WhatsApp mengambang (nomor dari sheet Pengaturan: WA_CS_NOMOR). */
+function terapkanCs_(nomor) {
+  const a = $('cs-wa');
+  if (!a) return;
+  const n = String(nomor || '').replace(/\D/g, '');
+  if (n.length < 9) { a.hidden = true; return; }
+  const app = (AppState.konfig && AppState.konfig.nama) || document.title || 'Portal';
+  a.href = 'https://wa.me/' + n + '?text=' + encodeURIComponent('Halo CS ' + app + ', saya butuh bantuan.');
+  a.hidden = false;
+}
+
 function setNamaApp(nama) {
   if (!nama) return;
   ['brand-name', 'brand-name-m', 'login-nama', 'login-nama-m'].forEach(function (id) { const el = $(id); if (el) el.textContent = nama; });
@@ -655,6 +666,7 @@ function terapkanMuatAwal(d, dariSnapshot) {
   if (d.konfig) {
     AppState.konfig = Object.assign({}, AppState.konfig || {}, d.konfig);
     setNamaApp(d.konfig.nama);
+    terapkanCs_(d.konfig.csWa);
     if ($('bayar-merchant')) $('bayar-merchant').textContent = d.konfig.qrNamaMerchant || '';
     if ($('bayar-catatan')) $('bayar-catatan').textContent = d.konfig.catatanBayar || '';
   }
@@ -722,6 +734,7 @@ function terapkanKonfigBoot(data, lewatiTombol) {
   if (!data) return;
   AppState.konfig = Object.assign({}, AppState.konfig || {}, data);
   setNamaApp(data.nama);
+    terapkanCs_(data.csWa);
   if (data.qrNamaMerchant && $('bayar-merchant')) $('bayar-merchant').textContent = data.qrNamaMerchant;
   if (data.catatanBayar && $('bayar-catatan')) $('bayar-catatan').textContent = data.catatanBayar;
   if (!lewatiTombol) renderTombolGoogle(data);
