@@ -71,6 +71,8 @@
   <symbol id="i-filter-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.500-3.500M9 9l4 4M13 9l-4 4"/></symbol>
   <symbol id="i-edit" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></symbol>
   <symbol id="i-trash" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9z"/></symbol>
+  <symbol id="i-star-fill" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9z"/></symbol>
 </svg>
 
 <!-- Loading global (hanya untuk panggilan non-senyap) -->
@@ -125,6 +127,7 @@
       <button type="button" class="nav-link" data-nav="materi"><svg class="ic"><use href="#i-book"/></svg><span>Materi Saya</span></button>
       <button type="button" class="nav-link" data-nav="pengumuman"><svg class="ic"><use href="#i-megaphone"/></svg><span>Pengumuman</span></button>
       <button type="button" class="nav-link" data-nav="bayar"><svg class="ic"><use href="#i-wallet"/></svg><span>Pembayaran</span></button>
+      <button type="button" class="nav-link" data-nav="masukan"><svg class="ic"><use href="#i-chat"/></svg><span>Kritik &amp; Saran</span></button>
     </nav>
     <nav class="side-nav" id="nav-admin" hidden>
       <div class="side-label" id="nav-admin-label">Panel Admin</div>
@@ -132,6 +135,7 @@
       <button type="button" class="nav-link" data-nav="admin-kode" data-admin-nav="1"><svg class="ic"><use href="#i-ticket"/></svg><span>Kode Redeem</span></button>
       <button type="button" class="nav-link" data-nav="admin-pengguna" data-admin-nav="1"><svg class="ic"><use href="#i-users"/></svg><span>Pengguna</span></button>
       <button type="button" class="nav-link" data-nav="admin-konten" data-admin-nav="1"><svg class="ic"><use href="#i-file"/></svg><span>Kelola Konten</span></button>
+      <button type="button" class="nav-link" data-nav="admin-masukan" data-admin-nav="1"><svg class="ic"><use href="#i-star"/></svg><span>Masukan &amp; Survei</span><span class="nav-badge" id="nav-badge-masukan" hidden>0</span></button>
     </nav>
     <div class="side-foot">
       <div class="side-card">
@@ -181,6 +185,20 @@
                 <div class="progres-track"><div class="progres-fill" id="lanjut-bar" style="width:0%"></div></div>
               </div>
               <button type="button" class="btn btn-primary" id="btn-lanjut">Lanjutkan Belajar <svg class="ic ic-sm"><use href="#i-chev-r"/></svg></button>
+            </div>
+          </div>
+
+          <div class="panel survey-banner" id="banner-survey" hidden>
+            <div class="survey-banner-text">
+              <span class="survey-banner-ic"><svg class="ic"><use href="#i-star"/></svg></span>
+              <div>
+                <strong>Bantu kami sempurnakan portal ini (15 detik)</strong>
+                <div class="muted">Bagikan kesan, kendala, atau saran Anda sebelum portal dirilis lebih luas.</div>
+              </div>
+            </div>
+            <div class="survey-banner-aksi">
+              <button type="button" class="btn btn-primary btn-sm" id="btn-banner-masukan">Isi Masukan</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-banner-tutup">Nanti</button>
             </div>
           </div>
 
@@ -515,6 +533,111 @@
       </div>
     </section>
 
+
+    <!-- ===== Kritik & Saran (Semua Pengguna) ===== -->
+    <section id="sec-masukan" class="app-section">
+      <div class="page-head">
+        <div>
+          <h2 class="page-title">Kritik &amp; Saran</h2>
+          <p class="page-sub">Masukan Anda membantu kami memperbaiki tampilan, kecepatan, dan materi sebelum rilis penuh.</p>
+        </div>
+      </div>
+      <div class="masukan-layout">
+        <div class="panel">
+          <h3>Kirim Penilaian &amp; Masukan</h3>
+          <form id="form-masukan" novalidate>
+            <div class="field">
+              <span>Seberapa nyaman &amp; mudah portal ini digunakan?</span>
+              <div class="star-row" id="msk-stars" role="radiogroup" aria-label="Rating bintang 1 sampai 5">
+                <button type="button" class="star-btn" data-star="1" aria-label="1 bintang"><svg class="ic"><use href="#i-star"/></svg></button>
+                <button type="button" class="star-btn" data-star="2" aria-label="2 bintang"><svg class="ic"><use href="#i-star"/></svg></button>
+                <button type="button" class="star-btn" data-star="3" aria-label="3 bintang"><svg class="ic"><use href="#i-star"/></svg></button>
+                <button type="button" class="star-btn" data-star="4" aria-label="4 bintang"><svg class="ic"><use href="#i-star"/></svg></button>
+                <button type="button" class="star-btn" data-star="5" aria-label="5 bintang"><svg class="ic"><use href="#i-star"/></svg></button>
+                <span class="star-lbl muted" id="msk-star-lbl">Pilih bintang</span>
+              </div>
+            </div>
+            <div class="field">
+              <span>Kategori masukan</span>
+              <div class="pill-row" id="msk-kat-pills">
+                <button type="button" class="pill active" data-kat="Tampilan">Tampilan</button>
+                <button type="button" class="pill" data-kat="Kecepatan">Kecepatan</button>
+                <button type="button" class="pill" data-kat="Materi">Materi</button>
+                <button type="button" class="pill" data-kat="Pembayaran">Pembayaran</button>
+                <button type="button" class="pill" data-kat="Bug / Error">Bug / Error</button>
+                <button type="button" class="pill" data-kat="Saran Fitur">Saran Fitur</button>
+              </div>
+            </div>
+            <label class="field">
+              <span>Pesan, kritik, atau saran <small class="muted" id="msk-pesan-hint">(opsional untuk bintang 4–5)</small></span>
+              <textarea id="msk-pesan" rows="4" maxlength="1000" placeholder="Ceritakan bagian yang sudah bagus, terasa lambat, membingungkan, atau fitur yang Anda harapkan…"></textarea>
+            </label>
+            <p class="form-hint" id="msk-hasil" hidden></p>
+            <div class="form-actions">
+              <button type="submit" class="btn btn-primary" id="btn-kirim-masukan"><svg class="ic ic-sm"><use href="#i-send"/></svg> Kirim Masukan</button>
+            </div>
+          </form>
+        </div>
+        <div class="panel">
+          <div class="panel-title-row"><h4>Riwayat Masukan Anda</h4></div>
+          <div id="list-masukan-saya" class="masukan-list"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== Admin: Masukan & Survei Pengguna ===== -->
+    <section id="sec-admin-masukan" class="app-section" data-admin="1">
+      <div class="page-head">
+        <div>
+          <h2 class="page-title">Masukan &amp; Survei Pengguna</h2>
+          <p class="page-sub">Rangkuman penilaian, kendala, dan saran seluruh pengguna yang login.</p>
+        </div>
+        <div class="head-actions">
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-salin-ringkasan-msk"><svg class="ic ic-sm"><use href="#i-copy"/></svg> Salin Ringkasan</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-csv-masukan"><svg class="ic ic-sm"><use href="#i-download"/></svg> Unduh CSV</button>
+          <button type="button" class="btn btn-primary btn-sm" id="btn-segarkan-masukan"><svg class="ic ic-sm"><use href="#i-refresh"/></svg> Segarkan</button>
+        </div>
+      </div>
+      <div class="msk-stats">
+        <div class="panel stat-box"><span class="muted-sm">Rata-Rata Rating</span><strong class="stat-val" id="msk-st-rata">—</strong></div>
+        <div class="panel stat-box"><span class="muted-sm">Total Masukan</span><strong class="stat-val" id="msk-st-total">0</strong></div>
+        <div class="panel stat-box"><span class="muted-sm">Responden Unik</span><strong class="stat-val" id="msk-st-unik">0</strong></div>
+        <div class="panel stat-box"><span class="muted-sm">Status Baru</span><strong class="stat-val" id="msk-st-baru">0</strong></div>
+      </div>
+      <div class="msk-charts">
+        <div class="panel"><h4 style="margin-bottom:10px">Distribusi Bintang</h4><div id="msk-dist-bintang" class="dist-list"></div></div>
+        <div class="panel"><h4 style="margin-bottom:10px">Masukan per Kategori</h4><div id="msk-dist-kat" class="dist-list"></div></div>
+      </div>
+      <div class="panel table-panel mt-lg">
+        <div class="toolbar" style="margin:0;border:0;box-shadow:none">
+          <div class="pill-row" id="filter-msk-status">
+            <button type="button" class="pill active" data-filter="SEMUA">Semua</button>
+            <button type="button" class="pill" data-filter="Baru">Baru</button>
+            <button type="button" class="pill" data-filter="Ditinjau">Ditinjau</button>
+            <button type="button" class="pill" data-filter="Selesai">Selesai</button>
+          </div>
+          <div class="toolbar-controls">
+            <select id="ff-msk-kat" class="select-sm" aria-label="Filter kategori masukan">
+              <option value="SEMUA">Semua Kategori</option>
+              <option value="Tampilan">Tampilan</option>
+              <option value="Kecepatan">Kecepatan</option>
+              <option value="Materi">Materi</option>
+              <option value="Pembayaran">Pembayaran</option>
+              <option value="Bug / Error">Bug / Error</option>
+              <option value="Saran Fitur">Saran Fitur</option>
+              <option value="Lainnya">Lainnya</option>
+            </select>
+            <label class="search-box"><svg class="ic"><use href="#i-search"/></svg><input type="search" id="fq-masukan" placeholder="Cari nama, email, isi masukan…" aria-label="Cari masukan"></label>
+          </div>
+        </div>
+        <div class="table-wrap"><table class="table">
+          <thead><tr><th>Waktu</th><th>Pengguna</th><th>Rating</th><th>Kategori</th><th>Kritik &amp; Saran</th><th>Status</th></tr></thead>
+          <tbody id="tbody-admin-masukan"></tbody>
+        </table></div>
+        <div class="table-more" id="more-masukan" hidden></div>
+      </div>
+    </section>
+
     </main>
   </div>
 
@@ -568,6 +691,48 @@
         <p class="form-hint" id="ak-hasil" hidden></p>
       </div>
       <div class="modal-foot"><button type="button" class="btn btn-secondary" data-close-akses>Batal</button><button type="submit" class="btn btn-primary" id="btn-simpan-akses">Beri Akses</button></div>
+    </form>
+  </div>
+</div>
+
+
+<!-- Modal survei cepat opsional saat Logout (tidak memaksa; selalu ada tombol Lewati & Keluar) -->
+<div id="modal-survey-keluar" class="modal" hidden>
+  <div class="modal-backdrop" data-close-survey-keluar></div>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="survey-keluar-judul">
+    <div class="modal-head"><h4 id="survey-keluar-judul">Sebelum Keluar, Beri Penilaian Cepat?</h4><button type="button" class="icon-btn" data-close-survey-keluar aria-label="Tutup"><svg class="ic"><use href="#i-x"/></svg></button></div>
+    <form id="form-survey-keluar" novalidate>
+      <div class="modal-body">
+        <p class="muted" style="margin-top:0">Hanya 15 detik — bantu kami menyempurnakan portal sebelum dirilis lebih luas.</p>
+        <div class="field">
+          <span>Penilaian Anda</span>
+          <div class="star-row" id="kl-stars" role="radiogroup" aria-label="Rating cepat 1 sampai 5">
+            <button type="button" class="star-btn" data-star="1" aria-label="1 bintang"><svg class="ic"><use href="#i-star"/></svg></button>
+            <button type="button" class="star-btn" data-star="2" aria-label="2 bintang"><svg class="ic"><use href="#i-star"/></svg></button>
+            <button type="button" class="star-btn" data-star="3" aria-label="3 bintang"><svg class="ic"><use href="#i-star"/></svg></button>
+            <button type="button" class="star-btn" data-star="4" aria-label="4 bintang"><svg class="ic"><use href="#i-star"/></svg></button>
+            <button type="button" class="star-btn" data-star="5" aria-label="5 bintang"><svg class="ic"><use href="#i-star"/></svg></button>
+            <span class="star-lbl muted" id="kl-star-lbl">Pilih bintang</span>
+          </div>
+        </div>
+        <div class="field">
+          <span>Topik utama</span>
+          <div class="pill-row" id="kl-kat-pills">
+            <button type="button" class="pill active" data-kat="Tampilan">Tampilan</button>
+            <button type="button" class="pill" data-kat="Kecepatan">Kecepatan</button>
+            <button type="button" class="pill" data-kat="Materi">Materi</button>
+            <button type="button" class="pill" data-kat="Pembayaran">Pembayaran</button>
+            <button type="button" class="pill" data-kat="Bug / Error">Bug / Error</button>
+            <button type="button" class="pill" data-kat="Saran Fitur">Saran Fitur</button>
+          </div>
+        </div>
+        <label class="field" style="margin:0"><span>Saran singkat <small class="muted">(opsional untuk bintang 4–5)</small></span><textarea id="kl-pesan" rows="2" maxlength="1000" placeholder="Ada yang perlu diperbaiki atau ditambahkan?"></textarea></label>
+        <p class="form-hint" id="kl-hasil" hidden></p>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-secondary" id="btn-keluar-lewati">Lewati &amp; Keluar</button>
+        <button type="submit" class="btn btn-primary" id="btn-keluar-kirim">Kirim &amp; Keluar</button>
+      </div>
     </form>
   </div>
 </div>
