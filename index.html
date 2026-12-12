@@ -291,15 +291,26 @@
             <h3 class="mi-judul" id="materi-judul">Pilih materi dari kurikulum</h3>
             <div class="chip-row" id="materi-chips"></div>
             <div class="tab-row" role="tablist">
-              <button type="button" class="tab active" data-tab="deskripsi" role="tab">Deskripsi</button>
-              <button type="button" class="tab" data-tab="berkas" role="tab">Materi &amp; File</button>
+              <button type="button" class="tab active" data-tab="deskripsi" role="tab">Materi &amp; Catatan</button>
+              <button type="button" class="tab" data-tab="berkas" role="tab">PDF &amp; Berkas <span class="tab-badge" id="tab-berkas-badge" hidden>0</span></button>
               <button type="button" class="tab" data-tab="diskusi" role="tab">Diskusi</button>
             </div>
-            <div class="tab-pane active" id="tab-deskripsi"><p class="materi-desc" id="materi-deskripsi" style="margin-top:0">Belum ada materi yang dipilih. Buka salah satu modul pada kurikulum.</p></div>
+            <div class="tab-pane active" id="tab-deskripsi">
+              <p class="materi-desc" id="materi-deskripsi" style="margin-top:0">Belum ada materi yang dipilih. Buka salah satu modul pada kurikulum.</p>
+              <div class="md-body" id="materi-konten-teks" hidden></div>
+              <div class="pdf-callout" id="materi-pdf-callout" hidden>
+                <div class="pdf-callout-info"><svg class="ic"><use href="#i-pdf"/></svg><span id="materi-pdf-callout-teks">Modul ini memiliki file PDF pendukung.</span></div>
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-buka-tab-pdf">Lihat &amp; Unduh PDF</button>
+              </div>
+            </div>
             <div class="tab-pane" id="tab-berkas">
-              <div class="panel-title-row"><h4>Materi &amp; File Pendukung</h4><span class="muted" id="berkas-jumlah"></span></div>
-              <div class="file-list" id="list-berkas"></div>
-              <iframe class="preview-frame" id="berkas-preview" title="Pratinjau berkas" hidden></iframe>
+              <div class="panel-title-row"><h4>File PDF Modul Ini</h4><span class="muted" id="berkas-modul-jumlah"></span></div>
+              <div class="file-list" id="list-berkas-modul"></div>
+              <iframe class="preview-frame" id="berkas-preview" title="Pratinjau berkas PDF" hidden></iframe>
+              <div id="wrap-berkas-jalur" style="margin-top:20px;padding-top:16px;border-top:1px solid var(--border)" hidden>
+                <div class="panel-title-row"><h4>Semua File PDF di Jalur Ini</h4><span class="muted" id="berkas-jumlah"></span></div>
+                <div class="file-list" id="list-berkas"></div>
+              </div>
             </div>
             <div class="tab-pane" id="tab-diskusi"><p class="muted">Diskusi per modul tersedia pada fase berikutnya. Untuk kendala materi, hubungi admin lewat grup WhatsApp kelas.</p></div>
           </div>
@@ -484,25 +495,64 @@
 
     <!-- ===== L10: Admin & Instruktur — Kelola Konten ===== -->
     <section id="sec-admin-konten" class="app-section" data-admin="1">
-      <div class="page-head"><div><p class="eyebrow">Admin Konten</p><h2 class="page-title">Kelola Konten</h2><p class="page-sub">Tambah, ubah, atau hapus materi video YouTube dan berkas Google Drive pada jalur belajar.</p></div></div>
+      <div class="page-head"><div><p class="eyebrow">Admin Konten</p><h2 class="page-title">Kelola Konten</h2><p class="page-sub">Setiap modul dapat berisi Video (YouTube / Google Drive), lebih dari 1 file PDF, dan materi teks/prompt sekaligus.</p></div></div>
       <div class="panel" id="panel-form-materi">
         <div class="panel-title-row">
-          <h4 id="mt-form-judul">Tambah Materi</h4>
+          <h4 id="mt-form-judul">Tambah Modul</h4>
           <span class="badge badge-warn" id="mt-edit-badge" hidden>Mode Edit</span>
         </div>
         <form id="form-materi" class="form-grid" novalidate>
           <input type="hidden" id="mt-id" value="">
-          <label class="field"><span>Jalur</span><select id="mt-jalur"></select></label>
-          <label class="field"><span>Judul</span><input type="text" id="mt-judul" placeholder="Contoh: Modul 3 — Membaca dan Menulis Spreadsheet"></label>
-          <label class="field"><span>Tipe</span><select id="mt-tipe"><option value="Video">Video</option><option value="PDF">PDF</option><option value="Teks">Teks</option></select></label>
-          <label class="field"><span>Provider</span><select id="mt-provider"><option value="YouTube">YouTube</option><option value="Drive">Google Drive</option></select></label>
-          <label class="field span-2"><span id="mt-sumber-lbl">ID Video YouTube atau URL</span><input type="text" id="mt-sumber" placeholder="Tempel URL atau ID video"></label>
+          <label class="field"><span>Jalur Belajar</span><select id="mt-jalur"></select></label>
+          <label class="field"><span>Judul Modul</span><input type="text" id="mt-judul" placeholder="Contoh: Modul 3 — Membaca dan Menulis Spreadsheet"></label>
           <label class="field"><span>Durasi (menit)</span><input type="number" id="mt-durasi" min="0" value="10"></label>
           <label class="field"><span>Urutan <em class="opt">(otomatis bila kosong)</em></span><input type="number" id="mt-urutan" min="1" placeholder="Otomatis"></label>
-          <label class="field span-2"><span>Deskripsi <em class="opt">(1–3 kalimat)</em></span><textarea id="mt-deskripsi" rows="2"></textarea></label>
+          <label class="field span-2"><span>Deskripsi Singkat <em class="opt">(1–2 kalimat ringkasan modul)</em></span><textarea id="mt-deskripsi" rows="2" placeholder="Ringkasan singkat yang muncul di bawah judul modul…"></textarea></label>
+
+          <!-- Bagian 1: Video Modul -->
+          <div class="form-sec-box span-2">
+            <div class="form-sec-head">
+              <strong>1. Video Modul <em class="opt">(Opsional)</em></strong>
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-uji-video"><svg class="ic ic-sm"><use href="#i-eye"/></svg> Uji Pratinjau</button>
+            </div>
+            <div class="form-grid" style="margin-top:8px">
+              <label class="field" style="margin:0"><span>Sumber Video</span><select id="mt-provider"><option value="YouTube">YouTube</option><option value="Drive">Google Drive</option><option value="Tanpa">Tanpa Video (hanya PDF / Teks)</option></select></label>
+              <label class="field" style="margin:0" id="mt-sumber-wrap"><span id="mt-sumber-lbl">URL / ID Video YouTube</span><input type="text" id="mt-sumber" placeholder="Tempel URL YouTube atau Google Drive (otomatis terdeteksi)"></label>
+            </div>
+            <div id="mt-video-preview-wrap" class="mt-preview-box" hidden>
+              <iframe id="mt-video-preview" title="Pratinjau video modul" allowfullscreen></iframe>
+            </div>
+          </div>
+
+          <!-- Bagian 2: Multi File PDF Modul -->
+          <div class="form-sec-box span-2">
+            <div class="form-sec-head">
+              <strong>2. File PDF Modul <em class="opt">(Opsional — bisa lebih dari 1 file PDF)</em></strong>
+              <label class="btn btn-secondary btn-sm" for="mt-pdf-file" style="cursor:pointer"><svg class="ic ic-sm"><use href="#i-upload"/></svg> Unggah PDF (≤ 8 MB)</label>
+              <input type="file" id="mt-pdf-file" accept=".pdf,application/pdf" multiple hidden>
+            </div>
+            <div class="pdf-add-row">
+              <input type="text" id="mt-pdf-url" placeholder="Atau tempel URL / File ID PDF Google Drive…">
+              <input type="text" id="mt-pdf-nama" placeholder="Nama tampilan PDF (opsional)">
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-tambah-pdf-url"><svg class="ic ic-sm"><use href="#i-plus"/></svg> Tambah</button>
+            </div>
+            <p class="muted-sm" id="mt-pdf-status" style="margin:6px 0 0" hidden></p>
+            <div id="mt-pdf-list" class="pdf-editor-list"></div>
+          </div>
+
+          <!-- Bagian 3: Materi Teks / Panduan / Prompt Modul -->
+          <div class="form-sec-box span-2">
+            <div class="form-sec-head">
+              <strong>3. Materi Teks / Cerita / Prompt Modul <em class="opt">(Opsional)</em></strong>
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-preview-teks"><svg class="ic ic-sm"><use href="#i-eye"/></svg> Pratinjau Teks</button>
+            </div>
+            <textarea id="mt-konten-teks" rows="7" placeholder="Tulis materi teks sesuai isi video modul ini…&#10;&#10;Tips format ringan:&#10;## Subjudul&#10;**teks tebal**, *miring*, - daftar poin&#10;```&#10;blok kode atau prompt (otomatis ada tombol Salin di peserta)&#10;```"></textarea>
+            <div id="mt-teks-preview" class="md-body mt-teks-preview-box" hidden></div>
+          </div>
+
           <div class="field span-2 form-actions-row">
             <button type="button" class="btn btn-secondary" id="btn-batal-materi" hidden>Batal Edit</button>
-            <button type="submit" class="btn btn-primary" id="btn-simpan-materi">Simpan Materi</button>
+            <button type="submit" class="btn btn-primary" id="btn-simpan-materi">Simpan Modul</button>
           </div>
         </form>
       </div>
@@ -525,7 +575,7 @@
         <div class="table-wrap"><table class="table">
           <thead><tr>
             <th class="col-check" id="th-materi-check"><input type="checkbox" class="cb" id="cb-materi-all" aria-label="Pilih semua materi tampil"></th>
-            <th>Urutan</th><th>Judul</th><th>Jalur</th><th>Tipe</th><th>Provider</th><th>Aksi</th>
+            <th>Urutan</th><th>Judul</th><th>Jalur</th><th>Isi Modul</th><th>Durasi</th><th>Aksi</th>
           </tr></thead>
           <tbody id="tbody-admin-materi"></tbody>
         </table></div>

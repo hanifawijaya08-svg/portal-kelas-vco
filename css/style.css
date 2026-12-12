@@ -715,3 +715,57 @@ code, .code-chip {
 .dist-fill.amber { background: var(--accent); }
 .dist-cnt { text-align: right; font-family: var(--font-mono); font-size: 12px; color: var(--muted); }
 /* ===== AKHIR BLOK: MASUKAN & SURVEI ===== */
+
+
+/* ===== BLOK: MODUL LENGKAP (VIDEO + MULTI-PDF + TEKS MARKDOWN) ===== */
+.tab-badge {
+  display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px;
+  padding: 0 5px; margin-left: 5px; border-radius: 99px; font-size: 11px; font-weight: 700;
+  background: var(--primary-soft); color: var(--primary-on-soft);
+}
+.pdf-callout {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  margin-top: 16px; padding: 12px 14px; border-radius: var(--radius-ctrl);
+  border: 1px solid var(--border); background: var(--bg);
+}
+.pdf-callout-info { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 500; color: var(--text); }
+.pdf-callout-info .ic { color: var(--primary-text); flex-shrink: 0; }
+
+.md-body { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border); font-size: 15px; line-height: 1.72; color: var(--text); }
+.md-body h2 { font-size: 20px; margin: 18px 0 8px; }
+.md-body h3 { font-size: 17px; margin: 16px 0 6px; }
+.md-body h4 { font-size: 15px; margin: 14px 0 6px; }
+.md-body p { margin: 0 0 10px; }
+.md-body ul, .md-body ol { margin: 0 0 12px; padding-left: 22px; }
+.md-body li { margin-bottom: 4px; }
+.md-body code.md-ic {
+  padding: 1px 6px; border-radius: 5px; background: var(--surface-soft);
+  border: 1px solid var(--border); font-size: 13px; font-family: var(--font-mono);
+}
+.md-code-wrap { position: relative; margin: 12px 0; border-radius: var(--radius-ctrl); border: 1px solid var(--border); background: var(--bg); overflow: hidden; }
+.md-code-wrap .md-copy { position: absolute; top: 8px; right: 8px; z-index: 2; }
+.md-pre { margin: 0; padding: 14px 68px 14px 14px; overflow-x: auto; font-size: 13px; line-height: 1.55; font-family: var(--font-mono); white-space: pre-wrap; word-break: break-word; }
+
+.form-sec-box {
+  padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--radius-ctrl); background: var(--bg);
+}
+.form-sec-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+.form-sec-head strong { font-size: 14px; color: var(--text); }
+.pdf-add-row { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto; gap: 8px; align-items: center; margin-top: 8px; }
+@media (max-width: 720px) { .pdf-add-row { grid-template-columns: 1fr; } }
+.pdf-add-row input { width: 100%; }
+.pdf-editor-list { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.pdf-ed-item {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface);
+}
+.pdf-ed-info { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
+.pdf-ed-info .ic { color: var(--primary-text); flex-shrink: 0; }
+.pdf-ed-nama { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pdf-ed-id { font-size: 11px; color: var(--muted); font-family: var(--font-mono); }
+.pdf-ed-aksi { display: flex; gap: 4px; flex-shrink: 0; }
+.mt-preview-box { margin-top: 10px; border-radius: 8px; overflow: hidden; border: 1px solid var(--border); aspect-ratio: 16 / 9; max-width: 480px; background: #000; }
+.mt-preview-box iframe { width: 100%; height: 100%; border: 0; }
+.mt-teks-preview-box { margin-top: 10px; padding: 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.isi-badges { display: flex; flex-wrap: wrap; gap: 4px; }
+/* ===== AKHIR BLOK: MODUL LENGKAP ===== */

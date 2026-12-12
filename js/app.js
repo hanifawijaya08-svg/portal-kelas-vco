@@ -1283,9 +1283,11 @@ function renderSilabus(aktifId) {
     const cur = m.MateriID === aktifId;
     const cls = (cur ? 'current ' : '') + (done ? 'done ' : '') + (m.Terkunci ? 'locked' : '');
     const icon = m.Terkunci ? 'lock' : (done ? 'check-c' : (cur ? 'play-c' : 'clock'));
+    const jPdf = Array.isArray(m.LampiranPDF) ? m.LampiranPDF.length : (Number(m.JumlahPDF) || 0);
+    const pdfTag = jPdf ? (' • ' + jPdf + ' PDF') : '';
     const status = m.Terkunci ? 'Terkunci' : (done ? 'Selesai' : (cur ? 'Sedang Dipelajari' : (m.DurasiMenit || 0) + ' mnt'));
     return '<li class="' + cls + '" data-materi="' + esc(m.MateriID) + '"' + (m.Terkunci ? ' data-terkunci="1"' : '') + '>' +
-      ikon(icon) + '<span><span class="sl-meta">Modul ' + (i + 1) + ' • ' + status + '</span><span class="sl-judul">' + esc(m.Judul) + '</span></span></li>';
+      ikon(icon) + '<span><span class="sl-meta">Modul ' + (i + 1) + ' • ' + status + pdfTag + '</span><span class="sl-judul">' + esc(m.Judul) + '</span></span></li>';
   }).join('') || '<li class="locked"><span class="muted">Belum ada modul.</span></li>';
 }
 $('list-silabus') && $('list-silabus').addEventListener('click', function (e) {
@@ -1294,20 +1296,139 @@ $('list-silabus') && $('list-silabus').addEventListener('click', function (e) {
   pilihMateri(li.dataset.materi);   // 0 RPC: memakai silabus dari detailJalur
 });
 
+/** Render Markdown ringan bebas XSS (heading, tebal, miring, daftar, tautan aman, kode/prompt + tombol Salin). */
+function renderMarkdownAman_(raw) {
+  const teks = String(raw || '').trim();
+  if (!teks) return '';
+  const blokKode = [];
+  const tanpaBlok = teks.replace(/```[a-zA-Z0-9_-]*\r?\n?([\s\S]*?)```/g, function (_, isi) {
+    const idx = blokKode.length;
+    blokKode.push(isi.replace(/\r?\n$/, ''));
+    return '\u0000CODEBLK_' + idx + '\u0000';
+  });
+  function formatInline(s) {
+    let h = esc(s);
+    h = h.replace(/`([^`]+)`/g, '<code class="md-ic">$1</code>');
+    h = h.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+    h = h.replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
+    h = h.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+    h = h.replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, '$1<a href="$2" target="_blank" rel="noopener noreferrer">$2</a>');
+    return h;
+  }
+  const lines = tanpaBlok.split(/\r?\n/);
+  const out = [];
+  let inUl = false, inOl = false, para = [];
+  function flushPara() {
+    if (!para.length) return;
+    out.push('<p>' + para.map(formatInline).join('<br>') + '</p>');
+    para = [];
+  }
+  function closeLists() {
+    if (inUl) { out.push('</ul>'); inUl = false; }
+    if (inOl) { out.push('</ol>'); inOl = false; }
+  }
+  for (let i = 0; i < lines.length; i++) {
+    const ln = lines[i];
+    const t = ln.trim();
+    const mBlk = t.match(/^\u0000CODEBLK_(\d+)\u0000$/);
+    if (mBlk) {
+      flushPara(); closeLists();
+      const rawCode = blokKode[Number(mBlk[1])] || '';
+      out.push('<div class="md-code-wrap"><button type="button" class="btn-copy-sm md-copy">Salin</button><pre class="md-pre"><code>' + esc(rawCode) + '</code></pre></div>');
+      continue;
+    }
+    if (!t) { flushPara(); closeLists(); continue; }
+    const mH = t.match(/^(#{1,3})\s+(.+)$/);
+    if (mH) {
+      flushPara(); closeLists();
+      const lvl = mH[1].length === 1 ? 'h2' : (mH[1].length === 2 ? 'h3' : 'h4');
+      out.push('<' + lvl + '>' + formatInline(mH[2]) + '</' + lvl + '>');
+      continue;
+    }
+    const mUl = t.match(/^[-*•]\s+(.+)$/);
+    if (mUl) {
+      flushPara();
+      if (inOl) { out.push('</ol>'); inOl = false; }
+      if (!inUl) { out.push('<ul>'); inUl = true; }
+      out.push('<li>' + formatInline(mUl[1]) + '</li>');
+      continue;
+    }
+    const mOl = t.match(/^\d+\.\s+(.+)$/);
+    if (mOl) {
+      flushPara();
+      if (inUl) { out.push('</ul>'); inUl = false; }
+      if (!inOl) { out.push('<ol>'); inOl = true; }
+      out.push('<li>' + formatInline(mOl[1]) + '</li>');
+      continue;
+    }
+    closeLists();
+    para.push(ln);
+  }
+  flushPara(); closeLists();
+  return out.join('');
+}
+
+document.addEventListener('click', function (e) {
+  const cBtn = e.target.closest('.md-copy');
+  if (!cBtn) return;
+  const codeEl = cBtn.parentElement && cBtn.parentElement.querySelector('code');
+  if (codeEl) salinTeks(codeEl.textContent || '', cBtn);
+});
+
+$('btn-buka-tab-pdf') && $('btn-buka-tab-pdf').addEventListener('click', function () {
+  const tBtn = document.querySelector('#sec-materi .tab[data-tab="berkas"]');
+  if (tBtn) tBtn.click();
+});
+
+function pdfModul_(m) {
+  if (!m) return [];
+  if (Array.isArray(m.LampiranPDF)) return m.LampiranPDF;
+  if (m.Tipe === 'PDF' && (m.EmbedUrl || m.UnduhUrl)) {
+    return [{ id: m.MateriID, nama: (m.Judul || 'Dokumen') + '.pdf', embedUrl: m.EmbedUrl || '', unduhUrl: m.UnduhUrl || '' }];
+  }
+  return [];
+}
+
 function pilihMateri(materiId) {
   const m = AppState.daftarMateri.filter(function (x) { return x.MateriID === materiId; })[0];
   if (!m) return;
   AppState.currentMateriId = materiId;
   const idx = AppState.daftarMateri.indexOf(m);
+  const pdfs = pdfModul_(m);
+  const adaVideo = !!(m.EmbedUrl && m.Provider !== 'Tanpa' && m.Tipe !== 'PDF' && m.Tipe !== 'Teks');
+  const kontenTeks = String(m.KontenTeks || '').trim();
+
   $('bc-jalur').textContent = AppState.namaJalurAktif || 'Jalur';
   $('bc-materi').textContent = 'Modul ' + (idx + 1);
   $('mi-jalur').textContent = AppState.namaJalurAktif || '';
   $('materi-judul').textContent = 'Modul ' + (idx + 1) + ': ' + m.Judul;
-  $('materi-deskripsi').textContent = m.Deskripsi || 'Tidak ada deskripsi untuk modul ini.';
-  $('materi-chips').innerHTML =
-    '<span class="chip chip-teal">' + esc(m.Tipe || 'Video') + '</span>' +
-    (m.DurasiMenit ? '<span class="chip">' + ikon('clock') + ' ' + m.DurasiMenit + ' menit</span>' : '') +
-    (AppState.progressMap[materiId] ? '<span class="chip chip-teal">' + ikon('check-c') + ' Selesai</span>' : '');
+  $('materi-deskripsi').textContent = m.Deskripsi || (kontenTeks ? '' : 'Tidak ada deskripsi untuk modul ini.');
+  $('materi-deskripsi').hidden = !m.Deskripsi && !!kontenTeks;
+
+  const ktEl = $('materi-konten-teks');
+  if (ktEl) {
+    if (kontenTeks) { ktEl.innerHTML = renderMarkdownAman_(kontenTeks); ktEl.hidden = false; }
+    else { ktEl.innerHTML = ''; ktEl.hidden = true; }
+  }
+  const callout = $('materi-pdf-callout');
+  if (callout) {
+    callout.hidden = !pdfs.length;
+    if (pdfs.length && $('materi-pdf-callout-teks')) {
+      $('materi-pdf-callout-teks').textContent = 'Modul ini memiliki ' + pdfs.length + ' file PDF pendukung.';
+    }
+  }
+  const tbBadge = $('tab-berkas-badge');
+  if (tbBadge) { tbBadge.hidden = !pdfs.length; tbBadge.textContent = pdfs.length; }
+
+  const chips = [];
+  if (adaVideo) chips.push('<span class="chip chip-teal">' + ikon('play-c') + ' Video ' + esc(m.Provider || '') + '</span>');
+  if (pdfs.length) chips.push('<span class="chip chip-amber">' + ikon('pdf') + ' ' + pdfs.length + ' PDF</span>');
+  if (kontenTeks) chips.push('<span class="chip">' + ikon('file') + ' Materi Teks</span>');
+  if (!chips.length) chips.push('<span class="chip chip-teal">' + esc(m.Tipe || 'Modul') + '</span>');
+  if (m.DurasiMenit) chips.push('<span class="chip">' + ikon('clock') + ' ' + m.DurasiMenit + ' menit</span>');
+  if (AppState.progressMap[materiId]) chips.push('<span class="chip chip-teal">' + ikon('check-c') + ' Selesai</span>');
+  $('materi-chips').innerHTML = chips.join('');
+
   renderPlayer(m);
   renderSilabus(materiId);
   renderProgres();
@@ -1328,13 +1449,16 @@ function renderTombolSelesai() {
 }
 
 function renderPlayer(m) {
+  const wrap = $('player-wrap');
   const host = $('player-host');
   const ph = $('btn-play-placeholder');
   const badge = $('player-durasi');
-  if (m && m.EmbedUrl && m.Tipe !== 'Teks') {
+  const adaVideo = !!(m && m.EmbedUrl && m.Provider !== 'Tanpa' && m.Tipe !== 'Teks' && m.Tipe !== 'PDF');
+  if (adaVideo) {
+    if (wrap) wrap.hidden = false;
     ph.style.display = 'none';
     badge.hidden = true;
-    // Jangan muat ulang iframe jika URL video/PDF sama (cegah video ter-reset saat klik Tandai Selesai)
+    // Jangan muat ulang iframe jika URL video sama (cegah video ter-reset saat klik Tandai Selesai)
     if (host.dataset.embedUrl === m.EmbedUrl && host.querySelector('iframe')) return;
     host.dataset.embedUrl = m.EmbedUrl;
     host.innerHTML = '<iframe src="' + esc(m.EmbedUrl) + '" allowfullscreen loading="lazy" title="' + esc(m.Judul) + '" referrerpolicy="no-referrer-when-downgrade"></iframe>';
@@ -1342,23 +1466,52 @@ function renderPlayer(m) {
   }
   delete host.dataset.embedUrl;
   host.innerHTML = '';
+  const pdfs = pdfModul_(m);
+  const adaTeks = !!(m && String(m.KontenTeks || '').trim());
+  // Jika modul hanya berisi Teks atau PDF tanpa video, sembunyikan kotak video hitam agar pembacaan langsung lega
+  if (m && (adaTeks || pdfs.length)) {
+    if (wrap) wrap.hidden = true;
+    return;
+  }
+  if (wrap) wrap.hidden = false;
   ph.style.display = 'flex';
   badge.hidden = !m;
-  badge.textContent = m && m.Tipe === 'Teks' ? 'Materi teks — baca pada tab Deskripsi' : (m ? 'Sumber materi belum diisi' : '');
+  badge.textContent = m ? 'Sumber video belum diisi' : '';
+}
+
+function renderBarisPdf_(f, subTeks) {
+  return '<div class="file-row"><span class="file-ic">' + ikon('pdf') + '</span>' +
+    '<div class="file-meta"><div class="file-name">' + esc(f.nama || f.Judul || 'Dokumen.pdf') + '</div><div class="file-sub">' + esc(subTeks || 'PDF • Google Drive') + '</div></div>' +
+    '<div class="file-actions">' +
+    (f.embedUrl ? '<button type="button" class="btn btn-secondary btn-sm" data-pratinjau-berkas="' + esc(f.embedUrl) + '">' + ikon('eye', 'ic-sm') + ' Pratinjau</button>' : '') +
+    (f.unduhUrl ? '<a class="btn btn-secondary btn-sm" target="_blank" rel="noopener" href="' + esc(f.unduhUrl) + '">' + ikon('download', 'ic-sm') + ' Unduh</a>' : '') +
+    '</div></div>';
 }
 
 function renderBerkas() {
-  const files = AppState.daftarMateri.filter(function (m) { return m.Tipe !== 'Video' && !m.Terkunci && (m.UnduhUrl || m.EmbedUrl); });
-  $('berkas-jumlah').textContent = files.length ? files.length + ' berkas tersedia' : '';
+  const cur = AppState.daftarMateri.filter(function (x) { return x.MateriID === AppState.currentMateriId; })[0] || null;
+  const pdfSaatIni = (cur && !cur.Terkunci) ? pdfModul_(cur) : [];
   $('berkas-preview').hidden = true; $('berkas-preview').removeAttribute('src');
-  $('list-berkas').innerHTML = files.length ? files.map(function (f) {
-    return '<div class="file-row"><span class="file-ic">' + ikon('pdf') + '</span>' +
-      '<div class="file-meta"><div class="file-name">' + esc(f.Judul) + '</div><div class="file-sub">' + esc(f.Tipe) + ' • Google Drive</div></div>' +
-      '<div class="file-actions">' +
-      (f.EmbedUrl ? '<button type="button" class="btn btn-secondary btn-sm" data-pratinjau-berkas="' + esc(f.EmbedUrl) + '">' + ikon('eye', 'ic-sm') + ' Pratinjau</button>' : '') +
-      (f.UnduhUrl ? '<a class="btn btn-secondary btn-sm" target="_blank" rel="noopener" href="' + esc(f.UnduhUrl) + '">' + ikon('download', 'ic-sm') + ' Unduh</a>' : '') +
-      '</div></div>';
-  }).join('') : '<p class="muted">Belum ada berkas pendukung untuk jalur ini.</p>';
+
+  if ($('berkas-modul-jumlah')) $('berkas-modul-jumlah').textContent = pdfSaatIni.length ? pdfSaatIni.length + ' file PDF' : '';
+  if ($('list-berkas-modul')) {
+    $('list-berkas-modul').innerHTML = pdfSaatIni.length
+      ? pdfSaatIni.map(function (f) { return renderBarisPdf_(f, 'PDF Modul Ini • Google Drive'); }).join('')
+      : '<p class="muted">Modul ini tidak memiliki lampiran file PDF.</p>';
+  }
+
+  // Kumpulkan semua PDF dari seluruh modul lain di jalur ini sebagai referensi
+  const semuaPdf = [];
+  AppState.daftarMateri.forEach(function (m, idx) {
+    if (m.Terkunci) return;
+    pdfModul_(m).forEach(function (p) {
+      semuaPdf.push({ nama: p.nama, embedUrl: p.embedUrl, unduhUrl: p.unduhUrl, sub: 'Modul ' + (idx + 1) + ': ' + m.Judul });
+    });
+  });
+  const wrapJalur = $('wrap-berkas-jalur');
+  if (wrapJalur) wrapJalur.hidden = !semuaPdf.length;
+  $('berkas-jumlah').textContent = semuaPdf.length ? semuaPdf.length + ' berkas di jalur ini' : '';
+  $('list-berkas').innerHTML = semuaPdf.map(function (f) { return renderBarisPdf_(f, f.sub); }).join('');
 }
 document.addEventListener('click', function (e) {
   const b = e.target.closest('[data-pratinjau-berkas]');
@@ -2116,7 +2269,7 @@ $('form-akses') && $('form-akses').addEventListener('submit', function (e) {
 
 
 // ===== BLOK: ADMIN — KELOLA KONTEN =====
-const AdminM = { rows: [], q: '', jalurFilter: 'SEMUA', limit: PAGE_STEP, editId: '', selected: {} };
+const AdminM = { rows: [], q: '', jalurFilter: 'SEMUA', limit: PAGE_STEP, editId: '', selected: {}, pdfs: [], uploading: false };
 
 function isiFilterJalurMateri() {
   const sel = $('ff-materi-jalur');
@@ -2195,12 +2348,20 @@ function renderTabelMateri() {
       '<button type="button" class="btn btn-secondary btn-sm" data-edit-materi="' + esc(m.MateriID) + '">' + ikon('edit', 'ic-sm') + ' Edit</button>' +
       (adm ? '<button type="button" class="btn btn-danger btn-sm" data-hapus-materi="' + esc(m.MateriID) + '">' + ikon('trash', 'ic-sm') + ' Hapus</button>' : '') +
       '</div>';
+    const pdfArr = Array.isArray(m.LampiranPDF) ? m.LampiranPDF : [];
+    const adaVid = !!(m.SumberID && m.Provider !== 'Tanpa' && m.Tipe !== 'PDF' && m.Tipe !== 'Teks');
+    const adaTeks = !!String(m.KontenTeks || '').trim();
+    const badges = [];
+    if (adaVid) badges.push('<span class="badge badge-soft">' + esc(m.Provider || 'Video') + '</span>');
+    if (pdfArr.length) badges.push('<span class="badge badge-warn">' + pdfArr.length + ' PDF</span>');
+    if (adaTeks) badges.push('<span class="badge badge-ok">Teks</span>');
+    if (!badges.length) badges.push('<span class="badge badge-neutral">' + esc(m.Tipe || 'Kosong') + '</span>');
     return '<tr' + (trCls ? ' class="' + trCls.trim() + '"' : '') + '>' + cbCell +
       '<td>' + (m.Urutan || 0) + '</td>' +
       '<td><strong>' + esc(m.Judul) + '</strong>' + sub + '</td>' +
       '<td>' + esc(namaJalur(m.JalurID)) + '</td>' +
-      '<td><span class="badge badge-soft">' + esc(m.Tipe) + '</span></td>' +
-      '<td class="muted">' + esc(m.Provider || '') + '</td>' +
+      '<td><div class="isi-badges">' + badges.join('') + '</div></td>' +
+      '<td class="muted nw">' + (Number(m.DurasiMenit) || 0) + ' mnt</td>' +
       '<td>' + aksi + '</td></tr>';
   }).join('') : '<tr><td colspan="' + colspan + '">' + emptyState('file', 'Belum ada materi', 'Tambahkan materi pertama lewat formulir di atas.').replace('panel empty', 'empty') + '</td></tr>';
   sinkronSeleksiMateri_(tampil, rows.length);
@@ -2210,6 +2371,27 @@ function renderTabelMateri() {
 $('fq-materi') && $('fq-materi').addEventListener('input', debounce(function () { AdminM.q = $('fq-materi').value.trim(); AdminM.limit = PAGE_STEP; renderTabelMateri(); }, 120));
 $('ff-materi-jalur') && $('ff-materi-jalur').addEventListener('change', function () { AdminM.jalurFilter = this.value; AdminM.limit = PAGE_STEP; renderTabelMateri(); });
 
+function renderPdfEditorList_() {
+  const box = $('mt-pdf-list');
+  if (!box) return;
+  if (!AdminM.pdfs.length) {
+    box.innerHTML = '<p class="muted-sm" style="margin:2px 0 0">Belum ada file PDF terlampir di modul ini.</p>';
+    return;
+  }
+  box.innerHTML = AdminM.pdfs.map(function (p, i) {
+    const urlPrev = p.embedUrl || ('https://drive.google.com/file/d/' + p.id + '/preview');
+    return '<div class="pdf-ed-item">' +
+      '<div class="pdf-ed-info">' + ikon('pdf', 'ic-sm') +
+      '<div style="min-width:0"><div class="pdf-ed-nama">' + esc(p.nama) + '</div><div class="pdf-ed-id">' + esc(p.id) + '</div></div></div>' +
+      '<div class="pdf-ed-aksi">' +
+      (i > 0 ? '<button type="button" class="btn btn-secondary btn-sm" data-pdf-up="' + i + '" title="Geser naik">↑</button>' : '') +
+      (i < AdminM.pdfs.length - 1 ? '<button type="button" class="btn btn-secondary btn-sm" data-pdf-dn="' + i + '" title="Geser turun">↓</button>' : '') +
+      '<a class="btn btn-secondary btn-sm" target="_blank" rel="noopener" href="' + esc(urlPrev) + '">Cek</a>' +
+      '<button type="button" class="btn btn-danger btn-sm" data-pdf-del="' + i + '">Hapus</button>' +
+      '</div></div>';
+  }).join('');
+}
+
 function mulaiEditMateri(materiId) {
   const m = AdminM.rows.filter(function (x) { return x.MateriID === materiId; })[0];
   if (!m) return;
@@ -2217,14 +2399,20 @@ function mulaiEditMateri(materiId) {
   $('mt-id').value = m.MateriID;
   isiSelectJalur($('mt-jalur'), m.JalurID);
   $('mt-judul').value = m.Judul || '';
-  $('mt-tipe').value = m.Tipe || 'Video';
-  $('mt-provider').value = m.Provider || 'YouTube';
+  const isLegacyPdf = m.Tipe === 'PDF' && (!Array.isArray(m.LampiranPDF) || !m.LampiranPDF.length);
+  const prov = (m.Tipe === 'Teks' || isLegacyPdf || !m.SumberID) ? 'Tanpa' : (m.Provider || 'YouTube');
+  $('mt-provider').value = prov;
   sesuaikanFormMateri();
-  $('mt-sumber').value = m.SumberID || '';
+  $('mt-sumber').value = prov === 'Tanpa' ? '' : (m.SumberID || '');
   $('mt-durasi').value = Number(m.DurasiMenit) || 0;
   $('mt-urutan').value = m.Urutan ? String(m.Urutan) : '';
   $('mt-deskripsi').value = m.Deskripsi || '';
-  $('mt-form-judul').textContent = 'Edit Materi';
+  if ($('mt-konten-teks')) $('mt-konten-teks').value = m.KontenTeks || '';
+  AdminM.pdfs = Array.isArray(m.LampiranPDF) ? m.LampiranPDF.map(function (x) { return Object.assign({}, x); }) : [];
+  renderPdfEditorList_();
+  if ($('mt-video-preview-wrap')) { $('mt-video-preview-wrap').hidden = true; $('mt-video-preview').removeAttribute('src'); }
+  if ($('mt-teks-preview')) $('mt-teks-preview').hidden = true;
+  $('mt-form-judul').textContent = 'Edit Modul';
   $('mt-edit-badge').hidden = false;
   $('btn-batal-materi').hidden = false;
   $('btn-simpan-materi').textContent = 'Simpan Perubahan';
@@ -2236,16 +2424,26 @@ function mulaiEditMateri(materiId) {
 
 function batalEditMateri() {
   AdminM.editId = '';
+  AdminM.pdfs = [];
   $('mt-id').value = '';
   $('mt-judul').value = '';
+  $('mt-provider').value = 'YouTube';
+  sesuaikanFormMateri();
   $('mt-sumber').value = '';
   $('mt-durasi').value = '10';
   $('mt-urutan').value = '';
   $('mt-deskripsi').value = '';
-  $('mt-form-judul').textContent = 'Tambah Materi';
+  if ($('mt-konten-teks')) $('mt-konten-teks').value = '';
+  if ($('mt-pdf-url')) $('mt-pdf-url').value = '';
+  if ($('mt-pdf-nama')) $('mt-pdf-nama').value = '';
+  if ($('mt-pdf-status')) $('mt-pdf-status').hidden = true;
+  if ($('mt-video-preview-wrap')) { $('mt-video-preview-wrap').hidden = true; $('mt-video-preview').removeAttribute('src'); }
+  if ($('mt-teks-preview')) $('mt-teks-preview').hidden = true;
+  renderPdfEditorList_();
+  $('mt-form-judul').textContent = 'Tambah Modul';
   $('mt-edit-badge').hidden = true;
   $('btn-batal-materi').hidden = true;
-  $('btn-simpan-materi').textContent = 'Simpan Materi';
+  $('btn-simpan-materi').textContent = 'Simpan Modul';
   if (sectionAktif() === 'admin-konten') renderTabelMateri();
 }
 $('btn-batal-materi') && $('btn-batal-materi').addEventListener('click', batalEditMateri);
@@ -2335,34 +2533,151 @@ $('tbody-admin-materi') && $('tbody-admin-materi').addEventListener('click', fun
 });
 
 function sesuaikanFormMateri() {
-  const drive = $('mt-provider').value === 'Drive';
-  $('mt-sumber-lbl').textContent = drive ? 'File ID atau URL Google Drive' : 'ID Video YouTube atau URL';
-  $('mt-sumber').placeholder = drive ? 'https://drive.google.com/file/d/…' : 'https://youtube.com/watch?v=…';
+  const prov = $('mt-provider') ? $('mt-provider').value : 'YouTube';
+  const tanpa = prov === 'Tanpa';
+  if ($('mt-sumber-wrap')) $('mt-sumber-wrap').hidden = tanpa;
+  if ($('btn-uji-video')) $('btn-uji-video').hidden = tanpa;
+  if (tanpa && $('mt-video-preview-wrap')) { $('mt-video-preview-wrap').hidden = true; $('mt-video-preview').removeAttribute('src'); }
+  if (!tanpa && $('mt-sumber-lbl')) {
+    $('mt-sumber-lbl').textContent = prov === 'Drive' ? 'URL / File ID Video Google Drive' : 'URL / ID Video YouTube';
+    $('mt-sumber').placeholder = prov === 'Drive' ? 'https://drive.google.com/file/d/…/view' : 'https://youtube.com/watch?v=… atau https://youtu.be/…';
+  }
+  renderPdfEditorList_();
 }
 $('mt-provider') && $('mt-provider').addEventListener('change', sesuaikanFormMateri);
-$('mt-tipe') && $('mt-tipe').addEventListener('change', function () {
-  if (this.value !== 'Video') { $('mt-provider').value = 'Drive'; } else { $('mt-provider').value = 'YouTube'; }
-  sesuaikanFormMateri();
-});
 function ekstrakIdDrive(v) {
   const m = String(v || '').match(/\/d\/([\w-]{10,})|[?&]id=([\w-]{10,})/);
   return m ? (m[1] || m[2]) : String(v || '').trim();
 }
+function ekstrakIdYoutube_(v) {
+  const m = String(v || '').match(/(?:youtu\.be\/|embed\/|v=|shorts\/|live\/)([\w-]{6,15})/);
+  return m ? m[1] : String(v || '').trim();
+}
+
+// Auto-deteksi YouTube vs Google Drive saat admin menempel URL video
+$('mt-sumber') && $('mt-sumber').addEventListener('input', function () {
+  const v = this.value.trim();
+  if (/youtu\.be|youtube\.com/i.test(v) && $('mt-provider').value !== 'YouTube') {
+    $('mt-provider').value = 'YouTube'; sesuaikanFormMateri();
+  } else if (/drive\.google\.com/i.test(v) && $('mt-provider').value !== 'Drive') {
+    $('mt-provider').value = 'Drive'; sesuaikanFormMateri();
+  }
+});
+
+// Uji Pratinjau Video langsung di form Admin
+$('btn-uji-video') && $('btn-uji-video').addEventListener('click', function () {
+  const wrap = $('mt-video-preview-wrap'), fr = $('mt-video-preview');
+  const prov = $('mt-provider').value, raw = ($('mt-sumber').value || '').trim();
+  if (!raw || prov === 'Tanpa') { toast('Masukkan URL atau ID video terlebih dahulu.', 'err'); return; }
+  const embed = prov === 'YouTube'
+    ? ('https://www.youtube.com/embed/' + encodeURIComponent(ekstrakIdYoutube_(raw)) + '?rel=0')
+    : ('https://drive.google.com/file/d/' + encodeURIComponent(ekstrakIdDrive(raw)) + '/preview');
+  fr.src = embed;
+  wrap.hidden = false;
+});
+
+// Pratinjau Materi Teks Markdown di form Admin
+$('btn-preview-teks') && $('btn-preview-teks').addEventListener('click', function () {
+  const box = $('mt-teks-preview');
+  if (!box) return;
+  if (!box.hidden) { box.hidden = true; return; }
+  const val = ($('mt-konten-teks').value || '').trim();
+  box.innerHTML = val ? renderMarkdownAman_(val) : '<p class="muted">Belum ada teks untuk dipratinjau.</p>';
+  box.hidden = false;
+});
+
+// Tambah PDF via URL Google Drive
+$('btn-tambah-pdf-url') && $('btn-tambah-pdf-url').addEventListener('click', function () {
+  const raw = ($('mt-pdf-url').value || '').trim();
+  if (!raw) { toast('Tempel URL atau File ID PDF Google Drive terlebih dahulu.', 'err'); return; }
+  const fid = ekstrakIdDrive(raw);
+  if (!fid || fid.length < 10) { toast('URL / File ID Google Drive tidak valid.', 'err'); return; }
+  if (AdminM.pdfs.some(function (x) { return x.id === fid; })) { toast('File PDF ini sudah ada di daftar.', 'err'); return; }
+  if (AdminM.pdfs.length >= 20) { toast('Maksimal 20 file PDF per modul.', 'err'); return; }
+  const nama = ($('mt-pdf-nama').value || '').trim() || ('Lampiran-' + (AdminM.pdfs.length + 1) + '.pdf');
+  AdminM.pdfs.push({
+    id: fid, nama: nama,
+    embedUrl: 'https://drive.google.com/file/d/' + fid + '/preview',
+    unduhUrl: 'https://drive.google.com/uc?export=download&id=' + fid
+  });
+  $('mt-pdf-url').value = '';
+  $('mt-pdf-nama').value = '';
+  renderPdfEditorList_();
+});
+
+// Unggah 1 atau beberapa file PDF langsung ke Google Drive (<= 8 MB per file)
+$('mt-pdf-file') && $('mt-pdf-file').addEventListener('change', function () {
+  const files = Array.prototype.slice.call(this.files || []);
+  this.value = '';
+  if (!files.length) return;
+  const st = $('mt-pdf-status');
+  let idx = 0;
+  AdminM.uploading = true;
+  function unggahBerikutnya() {
+    if (idx >= files.length) {
+      AdminM.uploading = false;
+      if (st) { st.textContent = 'Unggah selesai (' + AdminM.pdfs.length + ' PDF terlampir).'; st.hidden = false; }
+      return;
+    }
+    const f = files[idx++];
+    if (!/pdf/i.test(f.type) && !/\.pdf$/i.test(f.name)) {
+      toast(f.name + ' dilewati (hanya file .pdf).', 'err'); unggahBerikutnya(); return;
+    }
+    if (f.size > 8 * 1024 * 1024) {
+      toast(f.name + ' melebihi 8 MB. Unggah ke Google Drive lalu tempel linknya.', 'err'); unggahBerikutnya(); return;
+    }
+    if (AdminM.pdfs.length >= 20) { toast('Maksimal 20 file PDF per modul.', 'err'); AdminM.uploading = false; return; }
+    if (st) { st.textContent = 'Mengunggah ' + f.name + ' (' + idx + '/' + files.length + ')…'; st.hidden = false; }
+    const reader = new FileReader();
+    reader.onload = function () {
+      panggil('adminUnggahPdfMateri', [AppState.token, String(reader.result || ''), f.name, f.type || 'application/pdf'], function (d) {
+        if (d && d.id) { AdminM.pdfs.push(d); renderPdfEditorList_(); toast(f.name + ' berhasil diunggah.', 'ok'); }
+        unggahBerikutnya();
+      }, function () { unggahBerikutnya(); }, { silent: true });
+    };
+    reader.onerror = function () { toast('Gagal membaca ' + f.name, 'err'); unggahBerikutnya(); };
+    reader.readAsDataURL(f);
+  }
+  unggahBerikutnya();
+});
+
+// Delegasi tombol naik/turun/hapus pada daftar PDF editor
+$('mt-pdf-list') && $('mt-pdf-list').addEventListener('click', function (e) {
+  const del = e.target.closest('[data-pdf-del]');
+  if (del) { AdminM.pdfs.splice(Number(del.dataset.pdfDel), 1); renderPdfEditorList_(); return; }
+  const up = e.target.closest('[data-pdf-up]');
+  if (up) {
+    const i = Number(up.dataset.pdfUp);
+    if (i > 0) { const tmp = AdminM.pdfs[i - 1]; AdminM.pdfs[i - 1] = AdminM.pdfs[i]; AdminM.pdfs[i] = tmp; renderPdfEditorList_(); }
+    return;
+  }
+  const dn = e.target.closest('[data-pdf-dn]');
+  if (dn) {
+    const i = Number(dn.dataset.pdfDn);
+    if (i < AdminM.pdfs.length - 1) { const tmp = AdminM.pdfs[i + 1]; AdminM.pdfs[i + 1] = AdminM.pdfs[i]; AdminM.pdfs[i] = tmp; renderPdfEditorList_(); }
+  }
+});
+
 $('form-materi') && $('form-materi').addEventListener('submit', function (e) {
   e.preventDefault();
+  if (AdminM.uploading) { toast('Tunggu hingga unggahan PDF selesai.', 'err'); return; }
   const judul = $('mt-judul').value.trim();
-  if (!$('mt-jalur').value || !judul) { toast('Jalur dan judul materi wajib diisi.', 'err'); return; }
+  if (!$('mt-jalur').value || !judul) { toast('Jalur dan judul modul wajib diisi.', 'err'); return; }
   const provider = $('mt-provider').value;
-  const sumber = provider === 'Drive' ? ekstrakIdDrive($('mt-sumber').value) : $('mt-sumber').value.trim();
+  const rawSumber = ($('mt-sumber').value || '').trim();
+  const sumber = provider === 'Tanpa' ? '' : (provider === 'Drive' ? ekstrakIdDrive(rawSumber) : ekstrakIdYoutube_(rawSumber));
+  const kontenTeks = $('mt-konten-teks') ? $('mt-konten-teks').value.trim() : '';
   const editId = ($('mt-id').value || '').trim();
   const lamaObj = editId ? AdminM.rows.filter(function (x) { return x.MateriID === editId; })[0] : null;
   const btn = $('btn-simpan-materi');
   if (btn && btn.disabled) return;
   setBtnLoading(btn, true, editId ? 'Menyimpan perubahan…' : 'Menyimpan…');
   panggil('adminSimpanMateri', [AppState.token, {
-    MateriID: editId, JalurID: $('mt-jalur').value, Judul: judul, Tipe: $('mt-tipe').value,
+    MateriID: editId, JalurID: $('mt-jalur').value, Judul: judul,
     Provider: provider, SumberID: sumber, DurasiMenit: Number($('mt-durasi').value) || 0,
-    Urutan: Number($('mt-urutan').value) || 0, Deskripsi: $('mt-deskripsi').value.trim()
+    Urutan: Number($('mt-urutan').value) || 0, Deskripsi: $('mt-deskripsi').value.trim(),
+    LampiranPDF: AdminM.pdfs.map(function (p) { return { id: p.id, nama: p.nama }; }),
+    KontenTeks: kontenTeks
   }], function (d, pesan) {
     setBtnLoading(btn, false); toast(pesan, 'ok');
     AppState.detailCache = {};
