@@ -6,6 +6,7 @@
 
 // ===== BLOK: CORE (state, panggil, toast, util) =====
 const LS_BOOT = 'vbc_boot_v1';
+const SS_SWR_PFX = 'vbc_swr_v2_';
 const SS_QR = 'vbc_qr_v1';
 const TTL_BOOT = 10 * 60 * 1000;
 const TTL_QR = 15 * 60 * 1000;
@@ -59,6 +60,9 @@ function fmtDurasi(menit) {
 function lsGet(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }
 function lsSet(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
 function lsDel(k) { try { localStorage.removeItem(k); } catch (e) {} }
+function ssGet(k) { try { return JSON.parse(sessionStorage.getItem(k)); } catch (e) { return null; } }
+function ssSet(k, v) { try { sessionStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+function ssDel(k) { try { sessionStorage.removeItem(k); } catch (e) {} }
 function debounce(fn, ms) { let t; return function () { clearTimeout(t); const a = arguments, self = this; t = setTimeout(function () { fn.apply(self, a); }, ms); }; }
 
 let _loading = 0;
@@ -156,38 +160,154 @@ function renderMoreBar(elId, tampil, total, onMore) {
 
 const RPC_BACA = {
   konfigPublik: 1, muatAwal: 1, daftarJalur: 1, detailJalur: 1, daftarPengumuman: 1, daftarPembayaranSaya: 1,
-  ambilGambarQr: 1, adminBootVerifikasi: 1, adminDaftarKode: 1, adminDaftarPengguna: 1, adminDaftarMateri: 1,
-  progresSaya: 1, adminAmbilPengaturanWa: 1, adminBuktiPreview: 1, batchPanggil: 1
+  ambilGambarQr: 1, adminRingkasan: 1, adminDaftarPembayaran: 1, adminBootVerifikasi: 1, adminDaftarKode: 1,
+  adminDaftarPengguna: 1, adminDaftarMateri: 1, progresSaya: 1, adminAmbilPengaturanWa: 1, adminBuktiPreview: 1, batchPanggil: 1
+};
+// Aksi baca yang didukung batchPanggil server (otomatis digabung dalam 1 tick event-loop -> maks 10 per POST)
+const BATCH_BACA = {
+  konfigPublik: 1, muatAwal: 1, daftarJalur: 1, detailJalur: 1, daftarPengumuman: 1, daftarPembayaranSaya: 1,
+  progresSaya: 1, adminRingkasan: 1, adminDaftarPembayaran: 1, adminBootVerifikasi: 1, adminDaftarKode: 1,
+  adminDaftarPengguna: 1, adminDaftarMateri: 1, adminAmbilPengaturanWa: 1
 };
 const _inflight = {};
 let _writeEpoch = 0;
+let _batchAntre = null;
 
 function ambilGasUrl_() {
   return String((window.APP_CONFIG && window.APP_CONFIG.GAS_URL) || '').trim();
 }
 function gasUrlValid_() {
-  return /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/i.test(ambilGasUrl_());
+  const u = ambilGasUrl_();
+  return /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/i.test(u) ||
+    /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/exec$/i.test(u);
+}
+
+/** Simpan token sesi baru (sliding session turbo2 §3.8 / §4.1). */
+function simpanTokenSesi_(tok) {
+  if (!tok || tok === AppState.token) return;
+  AppState.token = tok;
+  try { sessionStorage.setItem('vbc_token', tok); } catch (e) {}
+}
+
+/** Hangatkan server ringan (?w=boot|admin, mode no-cors, cooldown 4 mnt di sessionStorage — turbo2 §4.1). */
+function hangatkanServer_(lingkup) {
+  try {
+    if (!gasUrlValid_()) return;
+    const scope = lingkup || 'boot';
+    const k = 'vbc_warm_' + scope;
+    const t = Number(sessionStorage.getItem(k) || 0);
+    if (Date.now() - t < 240000) return;
+    sessionStorage.setItem(k, String(Date.now()));
+    fetch(ambilGasUrl_() + '?w=' + encodeURIComponent(scope), { mode: 'no-cors' }).catch(function () {});
+  } catch (e) {}
+}
+
+/** Ekstrak argumen non-token untuk batchPanggil (cocok dengan bangunArgsBaca_ di Kode.gs). */
+function ekstrakBatchArgs_(nama, args) {
+  args = Array.isArray(args) ? args : [];
+  if (nama === 'konfigPublik') return [];
+  if (nama === 'detailJalur') return [args[0]];
+  if (nama === 'progresSaya') return [args[1]];
+  if (nama === 'adminDaftarPembayaran' || nama === 'adminDaftarKode' || nama === 'adminDaftarPengguna') return [args[1], args[2]];
+  return [];
+}
+
+/** Kirim semua panggilan baca yang masuk pada tik yang sama sebagai 1 batchPanggil (maks 10 — turbo2 §4.2). */
+function kirimAntreBatch_() {
+  const antre = _batchAntre;
+  _batchAntre = null;
+  if (!antre || !antre.length) return;
+  while (antre.length) {
+    const paket = antre.splice(0, 10);
+    if (paket.length === 1) {
+      const item = paket[0];
+      panggilLangsung_(item.nama, item.args, item.kunci, item.cb, item.opts);
+      continue;
+    }
+    (function (grup) {
+      const semuaSilent = grup.every(function (x) { return x.cb.silent; });
+      const semuaNoToast = grup.every(function (x) { return x.cb.noToast; });
+      const calls = grup.map(function (x) {
+        const o = { fn: x.nama, args: ekstrakBatchArgs_(x.nama, x.args) };
+        if (x.opts && x.opts.fresh) o._fresh = true;
+        return o;
+      });
+      panggilLangsung_('batchPanggil', [AppState.token, calls], '', {
+        silent: semuaSilent,
+        noToast: semuaNoToast,
+        ok: function (hasilList) {
+          const arr = Array.isArray(hasilList) ? hasilList : [];
+          grup.forEach(function (x, idx) {
+            const sub = arr[idx] || { ok: false, pesan: 'Respons batch tidak lengkap.' };
+            if (sub.tokenBaru) simpanTokenSesi_(sub.tokenBaru);
+            if (sub.nq) jadwalkanDrain();
+            const daftar = x.kunci ? (_inflight[x.kunci] || [x.cb]) : [x.cb];
+            if (x.kunci) delete _inflight[x.kunci];
+            daftar.forEach(function (c) {
+              if (!c.silent) showLoading(false);
+              if (sub.ok) {
+                if (c.ok) c.ok(sub.data, sub.pesan, sub);
+              } else {
+                const msg = sub.pesan || (sub.error && sub.error.message) || 'Terjadi kesalahan sistem.';
+                if ((sub.error && sub.error.code === 'AUTH_REQUIRED') || sesiDitolak(msg)) { paksaKeluar(msg); return; }
+                if (!c.noToast) toast(msg, 'err');
+                if (c.err) c.err(sub);
+              }
+            });
+          });
+        },
+        err: function (er) {
+          grup.forEach(function (x) {
+            const daftar = x.kunci ? (_inflight[x.kunci] || [x.cb]) : [x.cb];
+            if (x.kunci) delete _inflight[x.kunci];
+            daftar.forEach(function (c) {
+              if (!c.silent) showLoading(false);
+              if (!c.noToast && semuaNoToast) toast((er && er.pesan) || 'Koneksi server gagal.', 'err');
+              if (c.err) c.err(er);
+            });
+          });
+        }
+      }, { silent: true, noToast: semuaNoToast, retry: 2, _suppressLoadEnd: true });
+    })(paket);
+  }
 }
 
 /**
- * Klien REST API GAS bebas CORS: POST dengan Content-Type text/plain;charset=utf-8 (tanpa preflight OPTIONS).
- * Dilengkapi deduplikasi in-flight + _writeEpoch, AbortController timeout (25 dtk baca / 90 dtk tulis),
- * serta auto-retry eksponensial 2x untuk aksi baca pada jaringan seluler.
+ * Klien REST API GAS standar turbo2 (§4.1):
+ * - POST text/plain (tanpa preflight OPTIONS)
+ * - Deduplikasi in-flight + _writeEpoch + auto-batcher per tik (maks 10 baca)
+ * - Sliding session tokenBaru, auto-retry SERVER_BUSY (tulis & baca) & jaringan (baca saja)
+ * - Dukungan opts.sesudah (tulis + baca 1 panggilan) dan opts.fresh (lewati L2)
  */
 function panggil(nama, args, onOk, onErr, opts) {
   opts = opts || {};
   const adalahBaca = !!RPC_BACA[nama];
-  if (!adalahBaca) _writeEpoch++;
+  const mutasi = !adalahBaca && nama !== 'drainAntrianNotif';
+  if (mutasi) _writeEpoch++;
   const cb = { ok: onOk, err: onErr, silent: !!opts.silent, noToast: !!opts.noToast };
-  const kunci = adalahBaca ? (_writeEpoch + '|' + nama + '|' + JSON.stringify(args || [])) : '';
+  const kunci = adalahBaca ? (_writeEpoch + '|' + nama + '|' + (opts.fresh ? 'F|' : '') + JSON.stringify(args || [])) : '';
   if (!cb.silent) showLoading(true);
   if (kunci && _inflight[kunci]) { _inflight[kunci].push(cb); return; }
   if (kunci) _inflight[kunci] = [cb];
 
+  const bisaBatch = !!BATCH_BACA[nama] && !opts.noBatch && !opts.sesudah && (nama === 'konfigPublik' || !!AppState.token);
+  if (bisaBatch) {
+    if (!_batchAntre) { _batchAntre = []; setTimeout(kirimAntreBatch_, 0); }
+    _batchAntre.push({ nama: nama, args: args || [], kunci: kunci, cb: cb, opts: opts });
+    return;
+  }
+  panggilLangsung_(nama, args, kunci, cb, opts);
+}
+
+function panggilLangsung_(nama, args, kunci, cb, opts) {
+  opts = opts || {};
+  const adalahBaca = !!RPC_BACA[nama];
+  const mutasi = !adalahBaca && nama !== 'drainAntrianNotif';
+
   function selesai(fn) {
     const daftar = kunci ? (_inflight[kunci] || [cb]) : [cb];
     if (kunci) delete _inflight[kunci];
-    daftar.forEach(function (c) { if (!c.silent) showLoading(false); fn(c); });
+    daftar.forEach(function (c) { if (!c.silent && !opts._suppressLoadEnd) showLoading(false); fn(c); });
   }
   const gasUrl = ambilGasUrl_();
   if (!gasUrlValid_()) {
@@ -205,9 +325,14 @@ function panggil(nama, args, onOk, onErr, opts) {
   }
 
   const maxRetry = adalahBaca ? (opts.retry != null ? opts.retry : 2) : 0;
-  const timeoutMs = adalahBaca ? 25000 : 90000;
+  const timeoutMs = opts.timeoutMs || (adalahBaca ? 45000 : 90000);
   let percobaan = 0;
+  let busyRetry = 0;
   const t0 = Date.now();
+  const bodyObj = { action: nama, args: args || [] };
+  if (opts.sesudah && opts.sesudah.length) bodyObj.sesudah = opts.sesudah;
+  if (opts.fresh) bodyObj._fresh = true;
+  const bodyJson = JSON.stringify(bodyObj);
 
   function jalankan() {
     const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
@@ -217,7 +342,7 @@ function panggil(nama, args, onOk, onErr, opts) {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' }, // WAJIB text/plain agar bebas CORS preflight
       redirect: 'follow',
-      body: JSON.stringify({ action: nama, args: args || [] }),
+      body: bodyJson,
       signal: ctrl ? ctrl.signal : undefined
     })
       .then(function (resp) {
@@ -229,15 +354,24 @@ function panggil(nama, args, onOk, onErr, opts) {
         let res;
         try { res = JSON.parse(raw); }
         catch (e) { throw new Error('Server membalas tidak valid. Pastikan akses Web App diatur "Siapa saja".'); }
+        // SERVER_BUSY aman diulang otomatis (lock gagal sebelum tulis terjadi — turbo2 §4.1)
+        if (res && !res.ok && res.error && res.error.code === 'SERVER_BUSY' && busyRetry < 2) {
+          busyRetry++;
+          setTimeout(jalankan, 700 * busyRetry);
+          return;
+        }
         const totalMs = Date.now() - t0;
         Perf.catat(nama, totalMs, res && res.ms != null ? res.ms : null, !!(res && res.cached), !!(res && res.ok));
+        if (res && res.tokenBaru) simpanTokenSesi_(res.tokenBaru);
+        if (res && res.ok && mutasi) swrTandaiSetelahTulis_();
         selesai(function (c) {
           if (res && res.ok) {
             if (res.nq) jadwalkanDrain();
             if (c.ok) c.ok(res.data, res.pesan, res);
           } else {
-            const pesan = (res && res.pesan) || 'Terjadi kesalahan sistem.';
-            if (sesiDitolak(pesan)) { paksaKeluar(pesan); return; }
+            const pesan = (res && res.pesan) || (res && res.error && res.error.message) || 'Terjadi kesalahan sistem.';
+            const authErr = (res && res.error && res.error.code === 'AUTH_REQUIRED') || sesiDitolak(pesan);
+            if (authErr && nama !== 'verifikasiGoogle') { paksaKeluar(pesan); return; }
             if (!c.noToast) toast(pesan, 'err');
             if (c.err) c.err(res || { pesan: pesan });
           }
@@ -248,7 +382,7 @@ function panggil(nama, args, onOk, onErr, opts) {
         const msg = (err && err.name === 'AbortError') ? 'Koneksi melebihi batas waktu (timeout).' : ((err && err.message) || 'coba lagi');
         if (percobaan < maxRetry && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
           percobaan++;
-          setTimeout(jalankan, percobaan === 1 ? 900 : 2200);
+          setTimeout(jalankan, percobaan === 1 ? 600 : 1200);
           return;
         }
         Perf.catat(nama, Date.now() - t0, null, false, false);
@@ -268,20 +402,73 @@ function panggilBatch(calls, onOk, onErr, opts) {
 }
 function sesiDitolak(pesan) { return /^(Sesi |Tanda tangan sesi|Akun dinonaktifkan)/i.test(String(pesan || '')) && !!AppState.token; }
 
-/** SWR + hash diff: tampilkan cache seketika, segarkan senyap bila basi, skip re-render bila data identik. */
+/**
+ * SWR + hash diff + write-epoch guard + persistensi sessionStorage per pengguna (turbo2 §4.2).
+ * Setelah tulis: cache ditandai wajib-ambil-baru; setelah F5: pulih 0 ms dan segarkan diam di latar.
+ */
 const _swr = {};
+const simpanSwrSesi_ = debounce(function () {
+  try {
+    const email = emailDariToken(AppState.token);
+    if (!email) return;
+    const out = {};
+    Object.keys(_swr).sort(function (a, b) { return (_swr[b].ts || 0) - (_swr[a].ts || 0); }).slice(0, 30).forEach(function (k) {
+      out[k] = _swr[k];
+    });
+    ssSet(SS_SWR_PFX + email, out);
+  } catch (e) {}
+}, 1200);
+
+function pulihkanSwrSesi_() {
+  try {
+    const email = emailDariToken(AppState.token);
+    if (!email) return;
+    const saved = ssGet(SS_SWR_PFX + email);
+    if (!saved || typeof saved !== 'object') return;
+    Object.keys(saved).forEach(function (k) {
+      if (saved[k] && saved[k].data !== undefined && !_swr[k]) {
+        _swr[k] = Object.assign({}, saved[k], { basi: true, tulis: false });
+      }
+    });
+  } catch (e) {}
+}
+
+function swrIsi_(kunci, data) {
+  _swr[kunci] = { ts: Date.now(), data: data, hash: hashRingan_(data), basi: false, tulis: false };
+  simpanSwrSesi_();
+}
+
+function swrTandaiSetelahTulis_() {
+  Object.keys(_swr).forEach(function (k) { _swr[k].basi = true; _swr[k].tulis = true; });
+}
+
 function swr(kunci, ttl, ambil, render, paksa) {
   const e = _swr[kunci];
-  if (e) render(e.data, true);
-  if (e && !paksa && (Date.now() - e.ts) < ttl) return;
+  const bisaTampilDulu = !!e && !e.tulis;
+  if (bisaTampilDulu) render(e.data, true);
+  if (bisaTampilDulu && !paksa && !e.basi && (Date.now() - e.ts) < ttl) return;
+  const ep = _writeEpoch;
   ambil(function (data) {
+    if (bisaTampilDulu && ep !== _writeEpoch) return;
     const h = hashRingan_(data);
-    const sama = !!e && e.hash === h;
-    _swr[kunci] = { ts: Date.now(), data: data, hash: h };
-    if (!sama || paksa) render(data, false);
-  }, !!e);
+    const sama = bisaTampilDulu && e.hash === h;
+    _swr[kunci] = { ts: Date.now(), data: data, hash: h, basi: false, tulis: false };
+    simpanSwrSesi_();
+    if (!sama || paksa || !bisaTampilDulu) render(data, false);
+  }, bisaTampilDulu);
 }
-function swrBuang(awalan) { Object.keys(_swr).forEach(function (k) { if (k.indexOf(awalan) === 0) delete _swr[k]; }); }
+function swrBuang(awalan) {
+  Object.keys(_swr).forEach(function (k) { if (k.indexOf(awalan) === 0) delete _swr[k]; });
+  simpanSwrSesi_();
+}
+
+/** Tunda tampilan skeleton 90 ms agar data dari cache/prefetch tampil instan tanpa kedip (turbo2 §4.5). */
+function tundaSkel_(fn, ms) {
+  let selesai = false;
+  const seq = _navSeq;
+  const tid = setTimeout(function () { if (!selesai && seq === _navSeq) fn(); }, ms == null ? 90 : ms);
+  return function () { selesai = true; clearTimeout(tid); };
+}
 
 /** Kirim antrean WA + Email latar belakang (hanya saat tab aktif agar hemat kuota 30 eksekusi bersamaan). */
 let _drainT = null, _drainJalan = false, _drainUlang = 0;
@@ -442,8 +629,95 @@ function sectionAktif() {
   return a ? a.id.replace(/^sec-/, '') : '';
 }
 
+let _navSeq = 0;
+const _niatTerakhir = {};
+let _prefetchPeranJalan = false;
+
+/** Prefetch data halaman ke _swr / detailCache (diam; beberapa target dalam 1 tick otomatis digabung 1 batchPanggil). */
+function prefetchTarget_(target) {
+  if (!AppState.token || !target) return;
+  if (target === 'bayar') {
+    if (_swr['bayar:riwayat'] && !_swr['bayar:riwayat'].basi && !_swr['bayar:riwayat'].tulis) return;
+    panggil('daftarPembayaranSaya', [AppState.token], function (rows) { swrIsi_('bayar:riwayat', rows); }, null, { silent: true, noToast: true });
+    return;
+  }
+  if (target === 'admin-verifikasi' && apakahAdmin()) {
+    if (_swr['admin:verifikasi'] && !_swr['admin:verifikasi'].basi && !_swr['admin:verifikasi'].tulis) return;
+    panggil('adminBootVerifikasi', [AppState.token], function (d) { swrIsi_('admin:verifikasi', d); }, null, { silent: true, noToast: true });
+    return;
+  }
+  if (target === 'admin-kode' && apakahAdmin()) {
+    if (_swr['admin:kode'] && !_swr['admin:kode'].basi && !_swr['admin:kode'].tulis) return;
+    panggil('adminDaftarKode', [AppState.token, 'SEMUA', ''], function (rows) { swrIsi_('admin:kode', rows); }, null, { silent: true, noToast: true });
+    return;
+  }
+  if (target === 'admin-pengguna' && AppState.profil && (AppState.profil.peran === 'ADMIN' || AppState.profil.peran === 'INSTRUKTUR')) {
+    if (_swr['admin:pengguna'] && !_swr['admin:pengguna'].basi && !_swr['admin:pengguna'].tulis) return;
+    panggil('adminDaftarPengguna', [AppState.token, '', 'SEMUA'], function (rows) { swrIsi_('admin:pengguna', rows); }, null, { silent: true, noToast: true });
+    return;
+  }
+  if (target === 'admin-konten' && AppState.profil && (AppState.profil.peran === 'ADMIN' || AppState.profil.peran === 'INSTRUKTUR')) {
+    if (_swr['admin:konten'] && !_swr['admin:konten'].basi && !_swr['admin:konten'].tulis) return;
+    panggil('adminDaftarMateri', [AppState.token], function (rows) { swrIsi_('admin:konten', rows); }, null, { silent: true, noToast: true });
+    return;
+  }
+  if (target.indexOf('jalur:') === 0) {
+    const jid = target.slice(6);
+    const c = AppState.detailCache[jid];
+    if (c && (Date.now() - c.ts) < TTL_DETAIL) return;
+    panggil('detailJalur', [jid, AppState.token], function (data) {
+      AppState.detailCache[jid] = { ts: Date.now(), data: data };
+    }, null, { silent: true, noToast: true });
+  }
+}
+
+/** Prefetch saat idle sesuai peran pengguna (turbo2 §4.4: 1 batchPanggil di latar belakang). */
+function jadwalkanPrefetchPeran_() {
+  if (_prefetchPeranJalan || !AppState.token || !AppState.profil) return;
+  _prefetchPeranJalan = true;
+  const jalankan = function () {
+    if (!AppState.token || !AppState.profil) return;
+    const peran = AppState.profil.peran;
+    if (peran === 'ADMIN') {
+      ['admin-verifikasi', 'admin-kode', 'admin-pengguna', 'admin-konten'].forEach(prefetchTarget_);
+    } else if (peran === 'INSTRUKTUR') {
+      ['admin-pengguna', 'admin-konten'].forEach(prefetchTarget_);
+    } else {
+      prefetchTarget_('bayar');
+      const dimiliki = (AppState.jalur || []).filter(function (j) { return j.Dimiliki; });
+      const lanjutId = (AppState.ringkasan && AppState.ringkasan.lanjut && AppState.ringkasan.lanjut.JalurID) || (dimiliki[0] && dimiliki[0].JalurID);
+      if (lanjutId) prefetchTarget_('jalur:' + lanjutId);
+    }
+  };
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(jalankan, { timeout: 2500 });
+  else setTimeout(jalankan, 900);
+}
+
+// Prefetch per niat: kursor/sentuhan/fokus pada tombol menu atau kartu jalur (turbo2 §4.4)
+['mouseover', 'touchstart', 'focusin'].forEach(function (ev) {
+  document.addEventListener(ev, function (e) {
+    if (!AppState.token) return;
+    const navEl = e.target && e.target.closest && e.target.closest('[data-nav]');
+    if (navEl) {
+      const id = navEl.dataset.nav;
+      if (!id || (Date.now() - (_niatTerakhir[id] || 0)) < 30000) return;
+      _niatTerakhir[id] = Date.now();
+      prefetchTarget_(id);
+      return;
+    }
+    const jEl = e.target && e.target.closest && e.target.closest('[data-buka-jalur]');
+    if (jEl) {
+      const key = 'jalur:' + jEl.dataset.bukaJalur;
+      if ((Date.now() - (_niatTerakhir[key] || 0)) < 30000) return;
+      _niatTerakhir[key] = Date.now();
+      prefetchTarget_(key);
+    }
+  }, { passive: true });
+});
+
 const ADMIN_SECTIONS = { 'admin-verifikasi': ['ADMIN'], 'admin-kode': ['ADMIN'], 'admin-pengguna': ['ADMIN', 'INSTRUKTUR'], 'admin-konten': ['ADMIN', 'INSTRUKTUR'] };
 function navigateTo(section, opts) {
+  _navSeq++;
   opts = opts || {};
   const izin = ADMIN_SECTIONS[section];
   if (izin && (!AppState.profil || izin.indexOf(AppState.profil.peran) === -1)) { toast('Anda tidak punya izin membuka halaman ini.', 'err'); section = 'beranda'; }
@@ -571,19 +845,19 @@ let _gisInitedCid = '';
 function handleGoogleCredential(resp) {
   if (!resp || !resp.credential) { tampilErrorLogin('Gagal membaca kredensial Google. Coba lagi.'); return; }
   $('login-error').hidden = true;
-  panggil('verifikasiGoogle', [resp.credential], function (d) {
-    AppState.token = d.token;
-    try { sessionStorage.setItem('vbc_token', d.token); } catch (e) {}
-    lsDel(LS_BOOT);
-    if (d.boot) {
-      masukSelesai(d.profil, d.boot, { dariSnapshot: false });
+  panggil('verifikasiGoogle', [resp.credential], function (d, pesan, res) {
+    simpanTokenSesi_(d.token);
+    ssDel(LS_BOOT); lsDel(LS_BOOT);
+    const bootRes = d.boot || (res && res.sesudah && res.sesudah[0] && res.sesudah[0].ok && res.sesudah[0].data) || null;
+    if (bootRes) {
+      masukSelesai(d.profil, bootRes, { dariSnapshot: false });
     } else {
       masukSelesai(d.profil, null);
       panggil('muatAwal', [AppState.token], function (m) { terapkanMuatAwal(m, false); renderBeranda(); }, null, { silent: true });
     }
   }, function (err) {
     tampilErrorLogin((err && err.pesan) || 'Login Google ditolak server.');
-  });
+  }, { sesudah: [{ fn: 'muatAwal', args: [] }] });
 }
 
 function renderTombolGoogle(cfg) {
@@ -646,9 +920,12 @@ function tampilkanLogin(pesanError) {
 
 /** Sesi ditolak server / logout: bersihkan token, snapshot, dan cache lalu kembali ke halaman login. */
 function paksaKeluar(pesan) {
+  const emailLama = emailDariToken(AppState.token);
   try { sessionStorage.removeItem('vbc_token'); } catch (e) {}
-  lsDel(LS_BOOT);
+  if (emailLama) ssDel(SS_SWR_PFX + emailLama);
+  ssDel(LS_BOOT); lsDel(LS_BOOT);
   AppState.token = ''; AppState.profil = null; AppState.detailCache = {};
+  _prefetchPeranJalan = false;
   Object.keys(_swr).forEach(function (k) { delete _swr[k]; });
   tampilkanLogin(pesan);
 }
@@ -672,7 +949,8 @@ function terapkanMuatAwal(d, dariSnapshot) {
   }
   if (!dariSnapshot) {
     AppState.tsAwal = Date.now();
-    lsSet(LS_BOOT, { email: AppState.profil ? AppState.profil.email : '', ts: Date.now(), data: d });
+    ssSet(LS_BOOT, { email: AppState.profil ? AppState.profil.email : '', ts: Date.now(), data: d });
+    lsDel(LS_BOOT);
   }
   isiProfilShell();
   const aktif = sectionAktif();
@@ -722,6 +1000,7 @@ function masukSelesai(profil, data, opts) {
   if (data) terapkanMuatAwal(Object.assign({ profil: profil }, data), !!opts.dariSnapshot);
   else isiProfilShell();
   navigateTo(opts.bukaSection || 'beranda');
+  jadwalkanPrefetchPeran_();
 }
 
 $('btn-keluar') && $('btn-keluar').addEventListener('click', function () {
@@ -760,12 +1039,17 @@ function boot() {
     return;
   }
   if (AppState.token) {
-    const snap = lsGet(LS_BOOT);
+    pulihkanSwrSesi_();
+    const snap = ssGet(LS_BOOT) || lsGet(LS_BOOT);
     const valid = snap && snap.data && snap.email === emailDariToken(AppState.token) && (Date.now() - snap.ts) < TTL_BOOT;
     if (valid) {
-      // Boot instan 0 ms dari snapshot lokal + 1 RPC refresh senyap (tanpa initKonfig ganda)
+      // Boot instan 0 ms dari snapshot sessionStorage + 1 RPC refresh senyap (turbo2 §4.3)
+      const hAwal = hashRingan_(snap.data);
       masukSelesai(snap.data.profil, snap.data, { dariSnapshot: true });
-      panggil('muatAwal', [AppState.token], function (d) { terapkanMuatAwal(d, false); }, function () {}, { silent: true, noToast: true });
+      panggil('muatAwal', [AppState.token], function (d) {
+        if (hashRingan_(d) !== hAwal) terapkanMuatAwal(d, false);
+        else { AppState.tsAwal = Date.now(); ssSet(LS_BOOT, { email: emailDariToken(AppState.token), ts: Date.now(), data: d }); }
+      }, function () {}, { silent: true, noToast: true });
     } else {
       panggil('muatAwal', [AppState.token], function (d) {
         masukSelesai(d.profil, d);
@@ -776,6 +1060,7 @@ function boot() {
     return;
   }
   $('section-login').hidden = false;
+  hangatkanServer_('boot');
   if (konfigBoot) terapkanKonfigBoot(konfigBoot, false); // 0 ms, 0 RPC tombol Login Google
   else initKonfig(false);
   if (oauth.error && !oauth.staleReload) tampilErrorLogin(oauth.error);
@@ -1247,8 +1532,8 @@ function muatBayar() {
   if (inWa && !inWa.value && AppState.profil && AppState.profil.noWa) inWa.value = AppState.profil.noWa;
   if ($('bf-nama') && !$('bf-nama').value && AppState.profil) $('bf-nama').value = AppState.profil.nama || '';
   swr('bayar:riwayat', 30000, function (done, silent) {
-    if (!silent) $('tbody-pembayaran-saya').innerHTML = skelBaris(2, 5);
-    panggil('daftarPembayaranSaya', [AppState.token], done, null, { silent: true, noToast: silent });
+    const batalSkel = silent ? function () {} : tundaSkel_(function () { $('tbody-pembayaran-saya').innerHTML = skelBaris(2, 5); }, 90);
+    panggil('daftarPembayaranSaya', [AppState.token], function (d) { batalSkel(); done(d); }, function () { batalSkel(); }, { silent: true, noToast: silent });
   }, renderRiwayatSaya);
 }
 
@@ -1383,10 +1668,11 @@ function isiFormPengaturanWa(d) {
 /** 1 RPC komposit (adminBootVerifikasi) + SWR 30 dtk; filter & pencarian berjalan lokal 0 RPC. */
 function muatAdminVerifikasi(paksa) {
   swr('admin:verifikasi', TTL_ADMIN, function (done, silent) {
-    if (!silent) $('tbody-pembayaran').innerHTML = skelBaris(4, 7);
-    panggil('adminBootVerifikasi', [AppState.token], done, function () {
+    const batalSkel = silent ? function () {} : tundaSkel_(function () { $('tbody-pembayaran').innerHTML = skelBaris(4, 7); }, 90);
+    panggil('adminBootVerifikasi', [AppState.token], function (d) { batalSkel(); done(d); }, function () {
+      batalSkel();
       if (!silent) $('tbody-pembayaran').innerHTML = '<tr><td colspan="7">' + emptyState('alert', 'Data belum dapat dimuat', 'Coba muat ulang halaman ini.').replace('panel empty', 'empty') + '</td></tr>';
-    }, { silent: true, noToast: silent });
+    }, { silent: true, noToast: silent, fresh: !!paksa });
   }, function (d) {
     AdminV.pembayaran = d.pembayaran || [];
     AdminV.ringkasan = d.ringkasan || {};
@@ -1520,11 +1806,18 @@ $('dr-setujui') && $('dr-setujui').addEventListener('click', function () {
   AdminV.ringkasan.menunggu = Math.max(0, (rLama.menunggu || 0) - 1);
   AdminV.ringkasan.disetujuiHariIni = (rLama.disetujuiHariIni || 0) + 1;
   renderStatAdmin(); tutupDrawerBukti(); renderTabelPembayaran();
-  panggil('adminSetujuiPembayaran', [AppState.token, id, catatan || 'Disetujui.'], function (d, pesan) {
-    ubahLokalPembayaran(id, { KodeRedeem: d.kodeRedeem, StatusWA: d.waStatus || 'Antri', DiverifikasiPada: new Date().toISOString(), NoWA: d.noWa || p.NoWA });
-    renderTabelPembayaran(); swrBuang('admin:verifikasi'); swrBuang('admin:kode');
+  panggil('adminSetujuiPembayaran', [AppState.token, id, catatan || 'Disetujui.'], function (d, pesan, res) {
+    const seg = res && res.sesudah && res.sesudah[0] && res.sesudah[0].ok && res.sesudah[0].data;
+    if (seg && Array.isArray(seg.pembayaran)) {
+      AdminV.pembayaran = seg.pembayaran; AdminV.ringkasan = seg.ringkasan || AdminV.ringkasan;
+      swrIsi_('admin:verifikasi', seg); renderStatAdmin(); renderTabelPembayaran();
+    } else {
+      ubahLokalPembayaran(id, { KodeRedeem: d.kodeRedeem, StatusWA: d.waStatus || 'Antri', DiverifikasiPada: new Date().toISOString(), NoWA: d.noWa || p.NoWA });
+      renderTabelPembayaran(); swrBuang('admin:verifikasi');
+    }
+    swrBuang('admin:kode');
     toast(pesan, 'ok');
-  }, function () { pulihkanPembayaran(id, lama, rLama); }, { silent: true });
+  }, function () { pulihkanPembayaran(id, lama, rLama); }, { silent: true, sesudah: [{ fn: 'adminBootVerifikasi', args: [] }] });
 });
 
 $('dr-tolak') && $('dr-tolak').addEventListener('click', function () {
@@ -1536,10 +1829,16 @@ $('dr-tolak') && $('dr-tolak').addEventListener('click', function () {
   const lama = ubahLokalPembayaran(id, { Status: 'Ditolak', CatatanAdmin: alasan });
   AdminV.ringkasan.menunggu = Math.max(0, (rLama.menunggu || 0) - 1);
   renderStatAdmin(); tutupDrawerBukti(); renderTabelPembayaran();
-  panggil('adminTolakPembayaran', [AppState.token, id, alasan], function (d, pesan) {
-    ubahLokalPembayaran(id, { StatusWA: d.waStatus || '' }); renderTabelPembayaran(); swrBuang('admin:verifikasi');
+  panggil('adminTolakPembayaran', [AppState.token, id, alasan], function (d, pesan, res) {
+    const seg = res && res.sesudah && res.sesudah[0] && res.sesudah[0].ok && res.sesudah[0].data;
+    if (seg && Array.isArray(seg.pembayaran)) {
+      AdminV.pembayaran = seg.pembayaran; AdminV.ringkasan = seg.ringkasan || AdminV.ringkasan;
+      swrIsi_('admin:verifikasi', seg); renderStatAdmin(); renderTabelPembayaran();
+    } else {
+      ubahLokalPembayaran(id, { StatusWA: d.waStatus || '' }); renderTabelPembayaran(); swrBuang('admin:verifikasi');
+    }
     toast(pesan, 'ok');
-  }, function () { pulihkanPembayaran(id, lama, rLama); }, { silent: true });
+  }, function () { pulihkanPembayaran(id, lama, rLama); }, { silent: true, sesudah: [{ fn: 'adminBootVerifikasi', args: [] }] });
 });
 
 $('dr-kirim-ulang') && $('dr-kirim-ulang').addEventListener('click', function () {
@@ -1609,8 +1908,8 @@ function isiSelectJalur(sel, nilai) {
 function muatAdminKode() {
   isiSelectJalur($('kb-jalur'), $('kb-jalur').value);     // 0 RPC: memakai AppState.jalur
   swr('admin:kode', TTL_ADMIN, function (done, silent) {
-    if (!silent) $('tbody-kode').innerHTML = skelBaris(4, 7);
-    panggil('adminDaftarKode', [AppState.token, 'SEMUA', ''], done, null, { silent: true, noToast: silent });
+    const batalSkel = silent ? function () {} : tundaSkel_(function () { $('tbody-kode').innerHTML = skelBaris(4, 7); }, 90);
+    panggil('adminDaftarKode', [AppState.token, 'SEMUA', ''], function (d) { batalSkel(); done(d); }, function () { batalSkel(); }, { silent: true, noToast: silent });
   }, function (rows) { AdminK.rows = rows; renderTabelKode(); });
 }
 function renderTabelKode() {
@@ -1672,8 +1971,12 @@ document.addEventListener('click', function (e) {
   if (!k) return;
   const lama = k.Status;
   k.Status = 'Dibatalkan'; renderTabelKode();                 // Optimistic UI
-  panggil('adminBatalkanKode', [AppState.token, id], function (d, pesan) { toast(pesan, 'ok'); swrBuang('admin:kode'); },
-    function () { k.Status = lama; renderTabelKode(); }, { silent: true });
+  panggil('adminBatalkanKode', [AppState.token, id], function (d, pesan, res) {
+    const seg = res && res.sesudah && res.sesudah[0] && res.sesudah[0].ok && res.sesudah[0].data;
+    if (Array.isArray(seg)) { AdminK.rows = seg; swrIsi_('admin:kode', seg); renderTabelKode(); }
+    else swrBuang('admin:kode');
+    toast(pesan, 'ok');
+  }, function () { k.Status = lama; renderTabelKode(); }, { silent: true, sesudah: [{ fn: 'adminDaftarKode', args: ['SEMUA', ''] }] });
 });
 // ===== AKHIR BLOK: ADMIN KODE =====
 
@@ -1687,8 +1990,8 @@ function muatAdminPengguna() {
   $('btn-akses-manual').hidden = !adm;
   $('pengguna-sub').textContent = adm ? 'Atur peran pengguna, status akun, dan berikan akses jalur belajar secara manual.' : 'Daftar pengguna terdaftar (hanya lihat).';
   swr('admin:pengguna', TTL_ADMIN, function (done, silent) {
-    if (!silent) $('tbody-pengguna').innerHTML = skelBaris(4, 6);
-    panggil('adminDaftarPengguna', [AppState.token, '', 'SEMUA'], done, null, { silent: true, noToast: silent });
+    const batalSkel = silent ? function () {} : tundaSkel_(function () { $('tbody-pengguna').innerHTML = skelBaris(4, 6); }, 90);
+    panggil('adminDaftarPengguna', [AppState.token, '', 'SEMUA'], function (d) { batalSkel(); done(d); }, function () { batalSkel(); }, { silent: true, noToast: silent });
   }, function (rows) { AdminU.rows = rows; renderTabelPengguna(); });
 }
 function renderTabelPengguna() {
@@ -1729,8 +2032,12 @@ document.addEventListener('change', function (e) {
   if (!sel) return;
   const u = AdminU.rows.filter(function (x) { return x.PenggunaID === sel.dataset.ubahPeran; })[0]; if (!u) return;
   const lama = u.Peran; u.Peran = sel.value;
-  panggil('adminUbahPengguna', [AppState.token, u.PenggunaID, { Peran: sel.value }], function (d, pesan) { toast(pesan, 'ok'); swrBuang('admin:pengguna'); },
-    function () { u.Peran = lama; renderTabelPengguna(); }, { silent: true });
+  panggil('adminUbahPengguna', [AppState.token, u.PenggunaID, { Peran: sel.value }], function (d, pesan, res) {
+    const seg = res && res.sesudah && res.sesudah[0] && res.sesudah[0].ok && res.sesudah[0].data;
+    if (Array.isArray(seg)) { AdminU.rows = seg; swrIsi_('admin:pengguna', seg); renderTabelPengguna(); }
+    else swrBuang('admin:pengguna');
+    toast(pesan, 'ok');
+  }, function () { u.Peran = lama; renderTabelPengguna(); }, { silent: true, sesudah: [{ fn: 'adminDaftarPengguna', args: ['', 'SEMUA'] }] });
 });
 document.addEventListener('click', function (e) {
   const t = e.target.closest('[data-toggle-status]');
@@ -1739,8 +2046,12 @@ document.addEventListener('click', function (e) {
     const lama = u.Status; const baru = lama === 'Nonaktif' ? 'Aktif' : 'Nonaktif';
     if (baru === 'Nonaktif' && !confirm('Nonaktifkan akun ' + u.Email + '? Pengguna tidak bisa masuk sampai diaktifkan kembali.')) return;
     u.Status = baru; renderTabelPengguna();
-    panggil('adminUbahPengguna', [AppState.token, u.PenggunaID, { Status: baru }], function (d, pesan) { toast(pesan, 'ok'); swrBuang('admin:pengguna'); },
-      function () { u.Status = lama; renderTabelPengguna(); }, { silent: true });
+    panggil('adminUbahPengguna', [AppState.token, u.PenggunaID, { Status: baru }], function (d, pesan, res) {
+      const seg = res && res.sesudah && res.sesudah[0] && res.sesudah[0].ok && res.sesudah[0].data;
+      if (Array.isArray(seg)) { AdminU.rows = seg; swrIsi_('admin:pengguna', seg); renderTabelPengguna(); }
+      else swrBuang('admin:pengguna');
+      toast(pesan, 'ok');
+    }, function () { u.Status = lama; renderTabelPengguna(); }, { silent: true, sesudah: [{ fn: 'adminDaftarPengguna', args: ['', 'SEMUA'] }] });
     return;
   }
   const a = e.target.closest('[data-beri-akses]');
@@ -1827,8 +2138,8 @@ function muatAdminKonten() {
   isiFilterJalurMateri();
   sesuaikanFormMateri();
   swr('admin:konten', TTL_KONTEN, function (done, silent) {
-    if (!silent) $('tbody-admin-materi').innerHTML = skelBaris(4, apakahAdmin() ? 7 : 6);
-    panggil('adminDaftarMateri', [AppState.token], done, null, { silent: true, noToast: silent });
+    const batalSkel = silent ? function () {} : tundaSkel_(function () { $('tbody-admin-materi').innerHTML = skelBaris(4, apakahAdmin() ? 7 : 6); }, 90);
+    panggil('adminDaftarMateri', [AppState.token], function (d) { batalSkel(); done(d); }, function () { batalSkel(); }, { silent: true, noToast: silent });
   }, function (rows) { AdminM.rows = rows; renderTabelMateri(); });
 }
 

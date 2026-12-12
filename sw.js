@@ -1,4 +1,4 @@
-const CACHE_NAME = 'vbc-portal-v1.5.2';
+const CACHE_NAME = 'vbc-portal-v1.6.0-turbo2';
 const STATIC_ASSETS = [
   './',
   './index.html',
