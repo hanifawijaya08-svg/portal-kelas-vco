@@ -632,6 +632,7 @@ function sectionAktif() {
 let _navSeq = 0;
 const _niatTerakhir = {};
 let _prefetchPeranJalan = false;
+let _bootSegarJalan = false;
 
 /** Prefetch data halaman ke _swr / detailCache (diam; beberapa target dalam 1 tick otomatis digabung 1 batchPanggil). */
 function prefetchTarget_(target) {
@@ -696,7 +697,7 @@ function jadwalkanPrefetchPeran_() {
 // Prefetch per niat: kursor/sentuhan/fokus pada tombol menu atau kartu jalur (turbo2 §4.4)
 ['mouseover', 'touchstart', 'focusin'].forEach(function (ev) {
   document.addEventListener(ev, function (e) {
-    if (!AppState.token) return;
+    if (!AppState.token || _bootSegarJalan) return;
     const navEl = e.target && e.target.closest && e.target.closest('[data-nav]');
     if (navEl) {
       const id = navEl.dataset.nav;
@@ -926,6 +927,7 @@ function paksaKeluar(pesan) {
   ssDel(LS_BOOT); lsDel(LS_BOOT);
   AppState.token = ''; AppState.profil = null; AppState.detailCache = {};
   _prefetchPeranJalan = false;
+  _bootSegarJalan = false;
   Object.keys(_swr).forEach(function (k) { delete _swr[k]; });
   tampilkanLogin(pesan);
 }
@@ -1000,7 +1002,7 @@ function masukSelesai(profil, data, opts) {
   if (data) terapkanMuatAwal(Object.assign({ profil: profil }, data), !!opts.dariSnapshot);
   else isiProfilShell();
   navigateTo(opts.bukaSection || 'beranda');
-  jadwalkanPrefetchPeran_();
+  if (!opts.tundaPrefetch) jadwalkanPrefetchPeran_();
 }
 
 $('btn-keluar') && $('btn-keluar').addEventListener('click', function () {
@@ -1033,8 +1035,9 @@ function boot() {
       // 0 RPC pasca-login: bootstrap langsung disuntik dari doGet()
       masukSelesai(oauth.profil, oauth.bootData, { dariSnapshot: false });
     } else {
-      masukSelesai(oauth.profil, null);
-      panggil('muatAwal', [AppState.token], function (d) { terapkanMuatAwal(d, false); renderBeranda(); }, null, { silent: true });
+      _bootSegarJalan = true;
+      masukSelesai(oauth.profil, null, { tundaPrefetch: true });
+      panggil('muatAwal', [AppState.token], function (d) { _bootSegarJalan = false; terapkanMuatAwal(d, false); renderBeranda(); jadwalkanPrefetchPeran_(); }, function () { _bootSegarJalan = false; }, { silent: true });
     }
     return;
   }
@@ -1043,13 +1046,17 @@ function boot() {
     const snap = ssGet(LS_BOOT) || lsGet(LS_BOOT);
     const valid = snap && snap.data && snap.email === emailDariToken(AppState.token) && (Date.now() - snap.ts) < TTL_BOOT;
     if (valid) {
-      // Boot instan 0 ms dari snapshot sessionStorage + 1 RPC refresh senyap (turbo2 §4.3)
+      // Boot instan 0 ms dari snapshot sessionStorage + 1 RPC refresh senyap; prefetch jalan SETELAH muatAwal selesai (cegah thundering herd)
       const hAwal = hashRingan_(snap.data);
-      masukSelesai(snap.data.profil, snap.data, { dariSnapshot: true });
+      AppState.tsAwal = Date.now();
+      _bootSegarJalan = true;
+      masukSelesai(snap.data.profil, snap.data, { dariSnapshot: true, tundaPrefetch: true });
       panggil('muatAwal', [AppState.token], function (d) {
+        _bootSegarJalan = false;
         if (hashRingan_(d) !== hAwal) terapkanMuatAwal(d, false);
         else { AppState.tsAwal = Date.now(); ssSet(LS_BOOT, { email: emailDariToken(AppState.token), ts: Date.now(), data: d }); }
-      }, function () {}, { silent: true, noToast: true });
+        jadwalkanPrefetchPeran_();
+      }, function () { _bootSegarJalan = false; jadwalkanPrefetchPeran_(); }, { silent: true, noToast: true });
     } else {
       panggil('muatAwal', [AppState.token], function (d) {
         masukSelesai(d.profil, d);
